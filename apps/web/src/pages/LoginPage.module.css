@@ -1,0 +1,20 @@
+.wrap {
+  max-width: 24rem;
+  margin: 10vh auto;
+  padding: 0 1rem;
+}
+.form {
+  display: grid;
+  gap: 1rem;
+  padding: 1.5rem;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+}
+.error {
+  padding: 0.75rem;
+  border-radius: 6px;
+  background: #fef2f2;
+  color: #7f1d1d;
+  border: 1px solid #b91c1c;
+}
