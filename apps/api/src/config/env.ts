@@ -12,6 +12,9 @@ const EnvSchema = z.object({
   PORT: z.coerce.number().int().min(1).max(65535).default(3000),
   HOST: z.string().default('0.0.0.0'),
   DATABASE_URL: z.url({ protocol: /^postgres(ql)?$/ }),
+  // Optional owner connection used ONLY to apply migrations at startup, so the app itself can
+  // run as a least-privilege role (docs/sql/app-role.sql, ADR-020).
+  MIGRATION_DATABASE_URL: z.url({ protocol: /^postgres(ql)?$/ }).optional(),
   DATABASE_POOL_MAX: z.coerce.number().int().min(1).max(100).default(10),
   LOG_LEVEL: z.enum(['fatal', 'error', 'warn', 'info', 'debug', 'trace', 'silent']).default('info'),
   // Stripe TEST MODE only. The signing secret printed by `stripe listen` or the dashboard.

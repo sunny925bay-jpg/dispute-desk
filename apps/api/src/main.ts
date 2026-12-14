@@ -13,7 +13,9 @@ import { isPermanentError, stripeEventHandler } from './webhooks/handler.js';
  */
 async function main(): Promise<void> {
   const env = loadEnv();
-  if (env.RUN_MIGRATIONS) await migrate({ databaseUrl: env.DATABASE_URL });
+  if (env.RUN_MIGRATIONS) {
+    await migrate({ databaseUrl: env.MIGRATION_DATABASE_URL ?? env.DATABASE_URL });
+  }
   const pool = createPool(env.DATABASE_URL, env.DATABASE_POOL_MAX);
 
   let shuttingDown = false;
