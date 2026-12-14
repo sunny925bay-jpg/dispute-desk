@@ -109,6 +109,20 @@ const web = spawn(npm, ['run', 'dev', '-w', '@dispute-desk/web', '--', '--strict
   stdio: 'inherit',
 });
 children.push(web);
+// Announce the URL only once the web app answers, through its proxy to the API.
+let webReady = false;
+for (let i = 0; i < 120 && !webReady; i++) {
+  await new Promise((r) => setTimeout(r, 500));
+  webReady = await fetch('http://localhost:5173/readyz').then(
+    (r) => r.ok,
+    () => false,
+  );
+}
+if (!webReady) {
+  console.error('The web app did not answer on http://localhost:5173 (is the port free?).');
+  stopAll();
+  process.exit(1);
+}
 console.log(
   '\n✔ Open http://localhost:5173 and sign in with ADMIN_USERNAME / ADMIN_PASSWORD from .env (Ctrl+C to stop).',
 );
