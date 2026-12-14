@@ -215,14 +215,20 @@ export async function seedDemo(o: SeedOptions): Promise<{ cases: number; eventsS
     // Wait for the worker to apply every case (each reaches its final state).
     type Item = { id: number; stripeDisputeId: string; status: string; version: number };
     let items: Item[] = [];
-    for (let i = 0; i < 120; i++) {
+    let settled = false;
+    for (let i = 0; i < 120 && !settled; i++) {
       const r = await call('GET', `/api/disputes?q=dp_seed${tag}&limit=100`);
       items = (r.json as { items: Item[] }).items;
       const done = CASES.every((c) =>
         items.some((it) => it.stripeDisputeId === `dp_seed${tag}${c.key}` && it.status === c.final),
       );
-      if (done) break;
-      await new Promise((res) => setTimeout(res, 500));
+      settled = done;
+      if (!done) await new Promise((res) => setTimeout(res, 500));
+    }
+    if (!settled) {
+      throw new Error(
+        'seeded cases did not all reach their final states within 60 s; is the worker running?',
+      );
     }
     const byKey = (k: string) => items.find((it) => it.stripeDisputeId === `dp_seed${tag}${k}`);
     const a3 = byKey('a3');
