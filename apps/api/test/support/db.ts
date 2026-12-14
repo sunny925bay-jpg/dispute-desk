@@ -1,5 +1,6 @@
 import pg from 'pg';
 import { afterAll, beforeAll, inject } from 'vitest';
+import { connectClient, createPool } from '../../src/db/pg.js';
 import { makeTestDbName, quoteIdent, withDatabase } from './naming.js';
 
 /**
@@ -45,7 +46,7 @@ export function useTestDatabase(): TestDatabase {
     } finally {
       await admin.end();
     }
-    pool = new pg.Pool({ connectionString: url, max: 10 });
+    pool = createPool(url);
   });
 
   afterAll(async () => {
@@ -68,8 +69,7 @@ export function useTestDatabase(): TestDatabase {
       return pool;
     },
     async connect() {
-      const c = new pg.Client({ connectionString: url });
-      await c.connect();
+      const c = await connectClient(url);
       clients.add(c);
       return c;
     },
