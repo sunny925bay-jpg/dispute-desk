@@ -1,0 +1,35 @@
+/* Dark text on light tints: every pair meets WCAG AA (>= 4.5:1). The label text carries the
+   meaning; colour is only reinforcement. */
+.badge {
+  display: inline-block;
+  padding: 0.125rem 0.5rem;
+  border-radius: 999px;
+  border: 1px solid currentColor;
+  font-size: 0.8125rem;
+  font-weight: 600;
+  white-space: nowrap;
+}
+.opened {
+  background: #e0f2fe;
+  color: #0c4a6e;
+}
+.evidence_due {
+  background: #fef3c7;
+  color: #713f12;
+}
+.submitted {
+  background: #e0e7ff;
+  color: #312e81;
+}
+.won {
+  background: #dcfce7;
+  color: #14532d;
+}
+.lost {
+  background: #fee2e2;
+  color: #7f1d1d;
+}
+.expired {
+  background: #f3f4f6;
+  color: #374151;
+}

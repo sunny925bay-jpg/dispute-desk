@@ -1,0 +1,21 @@
+.deadline {
+  white-space: nowrap;
+}
+.none {
+  color: var(--muted);
+}
+.normal {
+  color: var(--text);
+}
+.soon {
+  color: #854d0e;
+  font-weight: 600;
+}
+.critical {
+  color: #9a3412;
+  font-weight: 700;
+}
+.overdue {
+  color: #991b1b;
+  font-weight: 700;
+}

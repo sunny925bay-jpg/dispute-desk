@@ -1,0 +1,145 @@
+/* Design tokens. Text/background pairs below meet WCAG 2.1 AA (>= 4.5:1). */
+:root {
+  --bg: #f6f7f9;
+  --surface: #ffffff;
+  --text: #111827; /* 17.7:1 on white */
+  --muted: #4b5563; /* 7.6:1 on white */
+  --border: #d1d5db;
+  --primary: #1d4ed8; /* 6.7:1 on white */
+  --primary-hover: #1e40af;
+  --focus: #1d4ed8;
+  --danger: #b91c1c; /* 6.5:1 on white */
+  --ok: #166534; /* 7.1:1 on white */
+  color-scheme: light;
+  font-family:
+    system-ui,
+    -apple-system,
+    'Segoe UI',
+    Roboto,
+    sans-serif;
+  line-height: 1.5;
+  color: var(--text);
+  background: var(--bg);
+}
+
+* {
+  box-sizing: border-box;
+}
+body {
+  margin: 0;
+}
+h1 {
+  font-size: 1.5rem;
+  margin: 0 0 1rem;
+}
+h2 {
+  font-size: 1.125rem;
+  margin: 0 0 0.75rem;
+}
+a {
+  color: var(--primary);
+}
+a:hover {
+  color: var(--primary-hover);
+}
+
+/* Visible focus for keyboard users on every interactive element. */
+:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
+
+.skip-link {
+  position: absolute;
+  left: 0.5rem;
+  top: -3rem;
+  padding: 0.5rem 1rem;
+  background: var(--surface);
+  z-index: 10;
+  border: 2px solid var(--primary);
+}
+.skip-link:focus {
+  top: 0.5rem;
+}
+
+.visually-hidden {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+
+.button {
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  padding: 0.5rem 1rem;
+  border-radius: 6px;
+  border: 1px solid var(--primary);
+  background: var(--primary);
+  color: #fff;
+}
+.button:hover:not(:disabled) {
+  background: var(--primary-hover);
+}
+.button:disabled {
+  cursor: not-allowed;
+  background: #e5e7eb;
+  color: #374151;
+  border-color: #9ca3af;
+}
+.button.secondary {
+  background: var(--surface);
+  color: var(--primary);
+}
+.button.secondary:hover:not(:disabled) {
+  background: #eff6ff;
+}
+
+.field {
+  display: grid;
+  gap: 0.25rem;
+}
+.field label,
+.field legend {
+  font-weight: 600;
+}
+.hint {
+  color: var(--muted);
+  font-size: 0.875rem;
+  margin: 0;
+}
+input,
+textarea,
+select {
+  font: inherit;
+  color: var(--text);
+  background: var(--surface);
+  padding: 0.5rem 0.625rem;
+  border: 1px solid #6b7280;
+  border-radius: 6px;
+  min-width: 0;
+}
+textarea {
+  min-height: 5rem;
+  resize: vertical;
+}
+
+.card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 1rem;
+}
+.mono {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.875em;
+  overflow-wrap: anywhere;
+}
+.num {
+  font-variant-numeric: tabular-nums;
+  text-align: right;
+  white-space: nowrap;
+}

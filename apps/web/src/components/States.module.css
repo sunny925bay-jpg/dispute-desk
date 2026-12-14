@@ -1,0 +1,45 @@
+.loading {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+  color: var(--muted);
+}
+.spinner {
+  width: 1rem;
+  height: 1rem;
+  border-radius: 50%;
+  border: 2px solid var(--border);
+  border-top-color: var(--primary);
+  animation: spin 0.8s linear infinite;
+}
+@keyframes spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .spinner {
+    animation: none;
+  }
+}
+.empty {
+  padding: 2rem;
+  text-align: center;
+  color: var(--muted);
+  border: 1px dashed var(--border);
+  border-radius: 8px;
+}
+.error {
+  padding: 1rem;
+  border: 1px solid #b91c1c;
+  border-left-width: 4px;
+  border-radius: 6px;
+  background: #fef2f2;
+  color: #7f1d1d;
+  display: grid;
+  gap: 0.5rem;
+  justify-items: start;
+}
+.error p {
+  margin: 0;
+}
