@@ -208,8 +208,8 @@ pre-submission states. Stripe events can also arrive late, be replayed, or arriv
   `submission_count > 0`); otherwise it maps to `expired` (ADR-003).
 - Events only ever move a case **forward** along the shortest legal path. Stale events are
   ignored.
-- Unknown statuses are ignored and logged rather than failing, so a new Stripe status cannot
-  wedge the outbox.
+- Unknown statuses: superseded by ADR-010. They are now dead-lettered for a human rather than
+  ignored. This still cannot wedge the outbox, because other rows keep flowing.
 - Missing fee data with no configured default fails loudly instead of recording a zero fee.
 
 **Consequences.**
@@ -218,8 +218,55 @@ pre-submission states. Stripe events can also arrive late, be replayed, or arriv
   in the same transaction. The timeline shows both steps.
 - Walking intermediate steps for a skipped event (`evidence_due` straight to Stripe `won`)
   posts the countered fee and returns it in the same processing run, which keeps the ledger
-  identical to having seen every event.
+  identical to having seen every event. If Stripe says no evidence was ever submitted, no
+  countered fee is posted (ADR-010).
 - When an agent marks evidence submitted in our app, there is no Stripe payload, so the
   countered fee comes from the configured default. Stripe's later `under_review` is then a
   no-op, and its fee details are not used to correct it. This is a known limitation;
   reconciliation is out of scope.
+
+---
+
+## ADR-010: Unsupported Stripe statuses and outcome conflicts go to a human; explicit currency table
+
+**Status:** accepted (phase 2, after independent review)
+
+**Context.** The phase 2 review found five problems:
+
+- Stripe's current API also has `prevented`, `appeal_needs_response` and `appeal_under_review`.
+- An appeal can turn `lost` into `won`. The first version labelled such disagreements "stale"
+  and dropped them silently.
+- A Stripe `won` with no evidence (the cardholder withdrew) walked through `submitted` and
+  invented a countered fee.
+- `due_by = 0` (Stripe: no response allowed) was treated as a 1970 deadline.
+- Currency digits came from Intl/CLDR display data, which is 100× wrong for some currencies.
+
+**Decision.**
+
+- **Statuses and conflicts.** `planFromStripe` distinguishes **stale** (the target is behind
+  the current state: ignore) from **conflict** (no forward path and not behind, or an
+  unsupported status). Conflicts throw a permanent processing error. The event is
+  dead-lettered with the reason and the case is left untouched for a human. Handling appeals
+  and `prevented` automatically needs a modelled reversal of a settlement; that is out of scope
+  and listed as a known limitation.
+- **Won without evidence.** `counteredFeeCharged: false` when the plan reaches `won` via
+  `submitted` with `submission_count = 0`. No countered fee is posted, and none is required
+  from config.
+- **Deadlines.** `due_by` of 0, a missing value or an invalid date counts as "no deadline".
+  `submission_count` must be a non-negative integer.
+- **Currencies.** An explicit allowlist with minor units (Stripe's zero- and three-decimal
+  lists). Currencies with special Stripe rules (ISK, HUF, TWD, UGX) are unsupported. Formatting
+  pins the fraction digits.
+- **Fees.** Received fees use itemized `stripe_fee` details, so tax is excluded. The countered
+  fee must be described as a "countered fee" and not a refund of one. Resolvers validate the
+  currency. Fee defaults are parsed strictly, so a misspelled key is rejected.
+
+**Tests changed.** The mapping test is now exhaustive: 11 statuses × 7 states × deadline ×
+submissions, against a hand-written oracle. Three fee tests set only the total `fee` while
+keeping an itemized detail that now takes precedence; their fixtures were updated so each
+still tests the case it names. Itemized versions of the same bad values were added alongside.
+Nothing was weakened or removed.
+
+**Source caveat.** The currency lists follow Stripe's documentation as known to the author.
+They have not been re-checked against the live page from this environment, because
+docs.stripe.com is not reachable from here.

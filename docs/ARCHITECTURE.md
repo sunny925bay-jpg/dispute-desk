@@ -95,44 +95,64 @@ Enforced in the database:
 ### Stripe status mapping
 
 `mapStripeDisputeStatus()` in `src/stripe/dispute-status.ts` is the **one** mapping from Stripe
-dispute statuses to our states (ADR-009):
+dispute statuses to our states (ADR-009, ADR-010):
 
-| Stripe `status`                                | Target state        |
-| ---------------------------------------------- | ------------------- |
-| `needs_response`, no `evidence_details.due_by` | `opened`            |
-| `needs_response`, with `due_by`                | `evidence_due`      |
-| `under_review`                                 | `submitted`         |
-| `won`                                          | `won`               |
-| `lost`, evidence was submitted                 | `lost`              |
-| `lost`, no evidence ever submitted             | `expired` (ADR-003) |
-| `warning_*` (inquiries)                        | ignored (ADR-004)   |
-| anything else                                  | ignored and logged  |
+| Stripe `status`                           | Result                            |
+| ----------------------------------------- | --------------------------------- |
+| `needs_response`, no usable `due_by`      | target `opened`                   |
+| `needs_response`, with `due_by`           | target `evidence_due`             |
+| `under_review`                            | target `submitted`                |
+| `won`                                     | target `won`                      |
+| `lost`, evidence was submitted            | target `lost`                     |
+| `lost`, no evidence ever submitted        | target `expired` (ADR-003)        |
+| `warning_*` (inquiries)                   | ignored (ADR-004)                 |
+| `prevented`, `appeal_*`, any other status | conflict: needs a human (ADR-010) |
 
-"Evidence was submitted" means the case is already `submitted` (or `lost`), or Stripe reports
-`evidence_details.submission_count > 0`.
+- **Evidence was submitted** means the case is already `submitted` (or `lost`), or Stripe
+  reports `evidence_details.submission_count > 0`.
+- **A usable `due_by`** is a real, positive timestamp. Stripe documents `due_by = 0` as "the
+  issuer does not allow a response", so 0 counts as no deadline, as does an invalid date.
 
-`planFromStripe()` turns a target into the shortest sequence of **legal forward steps** from
-the case's current state (`pathBetween()`, breadth-first search). If the target is behind the current state, the event is
-stale (late, replayed or out of order) and is ignored. A case is therefore never moved backwards,
-and a Stripe `won` that arrives for a case still in `evidence_due` walks
-`evidence_due -> submitted -> won`, posting the countered fee and then returning it, exactly as
-if each event had arrived.
+`planFromStripe()` then compares the target with the case's current state:
+
+| Situation                                           | Plan                                                              |
+| --------------------------------------------------- | ----------------------------------------------------------------- |
+| Target is the current state                         | `steps: []` (replay; nothing to do)                               |
+| Target is ahead                                     | `steps`: the shortest legal forward path (`pathBetween`, BFS)     |
+| Target is behind                                    | `ignore: stale` (late or out-of-order event)                      |
+| Neither (e.g. Stripe `won` for a case we wrote off) | `conflict: outcome_conflict`: case untouched, event dead-lettered |
+
+So a case is never moved backwards, and a real disagreement about the outcome is never silently
+dropped. A Stripe `won` for a case still in `evidence_due` walks
+`evidence_due -> submitted -> won`, because the state machine requires `submitted`. If
+`submission_count` is 0 (the cardholder withdrew, so nobody ever countered), the plan says
+`counteredFeeCharged: false` and **no countered fee is posted**.
 
 ### Fee amounts
 
-`src/ledger/fees.ts` resolves each fee and reports its source (`stripe_payload` or
-`configured_default`):
+`src/ledger/fees.ts` resolves each fee and reports its source: `stripe_payload`,
+`configured_default` or `not_charged`.
 
-- **Received fee:** the `fee` of the dispute's first balance transaction, if it is a
-  non-negative safe integer in the dispute's currency.
-- **Countered fee:** a `fee_details` item whose description mentions "counter", in the
+- **Received fee:** the itemized `fee_details` of type `stripe_fee` on the dispute's first
+  balance transaction (so tax on the fee is not counted as a dispute fee), or its total `fee`
+  if it has no itemized details. The amount must be a non-negative safe integer in the
   dispute's currency.
-- **Otherwise:** `DISPUTE_FEE_DEFAULTS[currency]`. If there is no default for the currency,
-  processing **fails loudly** (the outbox retries and then dead-letters the event) rather than
-  recording a zero fee.
+- **Countered fee:** a `fee_details` item described as a "countered fee" (and not a
+  refund/reversal/return of one), in the dispute's currency.
+- **Otherwise:** `DISPUTE_FEE_DEFAULTS[currency]`, which is validated strictly. With no default
+  for the currency, processing **fails loudly** (the outbox retries, then dead-letters) rather
+  than recording a zero fee.
 
-A balance transaction in a different (settlement) currency is never used, because this ledger
-does not model FX. **Unverified:** real test-mode payload contents (ADR-002).
+A balance transaction in another (settlement) currency is never used, because this ledger does
+not model FX. **Unverified:** real test-mode payload contents (ADR-002).
+
+### Currencies
+
+`src/money.ts` keeps an explicit table of supported currencies and their minor-unit digits,
+following Stripe's zero-decimal and three-decimal lists. It does **not** use Intl/CLDR display
+digits, which differ for currencies such as HUF and IDR and change with the ICU version. ISK,
+HUF, TWD and UGX, which have special Stripe rules, are not supported: such an event is
+dead-lettered rather than read 100× wrong.
 
 ### Audit trail
 
@@ -275,4 +295,5 @@ Full reasoning is in [DECISIONS.md](./DECISIONS.md).
 | Raw SQL, no ORM                | Invariants live in SQL; queries are explicit                                                                | ADR-005 |
 | Deferred constraint triggers   | Balance and state/ledger consistency checked at COMMIT                                                      | ADR-006 |
 | Signed posting amounts         | One signed `bigint` column instead of debit/credit columns                                                  | ADR-007 |
+| Stripe conflicts, currencies   | Conflicts and unsupported statuses dead-letter for a human; explicit currency table                         | ADR-010 |
 | Phase 1 review hardening       | Four consistency holes closed; pre-release migrations edited in place                                       | ADR-008 |
