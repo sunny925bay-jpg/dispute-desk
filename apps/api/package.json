@@ -12,9 +12,11 @@
     "migrate": "node-pg-migrate --migrations-dir migrations --migration-file-language sql",
     "start": "node dist/main.js",
     "dev": "npm run build && node --env-file-if-exists=../../.env dist/main.js",
-    "simulate:webhook": "npm run build && node --env-file-if-exists=../../.env dist/scripts/simulate-webhook.js"
+    "simulate:webhook": "npm run build && node --env-file-if-exists=../../.env dist/scripts/simulate-webhook.js",
+    "admin:create": "npm run build && node --env-file-if-exists=../../.env dist/scripts/create-admin.js"
   },
   "dependencies": {
+    "argon2": "^0.45.3",
     "fastify": "^5.12.9",
     "node-pg-migrate": "^9.0.1",
     "pg": "^8.23.1",
