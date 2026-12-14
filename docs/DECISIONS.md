@@ -26,15 +26,46 @@ it, so the harness creates per-file databases serially. Testcontainers is not us
 
 ---
 
-## ADR-002: Dispute fee is assumed refunded when a dispute is won
+## ADR-002: Dispute fees: received fee is never returned; countered fee is returned on a win
 
-**Status:** proposed. **Must be verified against Stripe's current documentation (with a
-cited URL) before the ledger flows are written.** If the docs disagree, stop and ask.
+**Status:** accepted (phase 1). **Verified** against Stripe's published pages (checked by the
+project owner, December 2026):
 
-**Context.** Stripe charges a dispute fee when a dispute is opened. Whether it is returned on
-a win affects the `won` ledger flow.
+- [Dispute fees FAQ](https://support.stripe.com/questions/dispute-fees-faq)
+- [June 2025 pricing updates for disputes](https://support.stripe.com/questions/june-2025-pricing-updates-for-disputes)
 
-**Decision (pending verification).** Model the fee as debited on `opened` and reversed on `won`.
+**Context.** Stripe charges two separate dispute fees:
+
+- **Dispute received fee:** charged when the dispute opens. It cannot be avoided and is
+  **not returned**, even when the merchant wins.
+- **Dispute countered fee:** charged **only** when the merchant counters (submits evidence),
+  and **returned if the merchant wins**.
+
+**Decision.** Ledger flows:
+
+| Transition                        | Entry kind           | Postings (Dr = debit, Cr = credit)                                                                                                                        |
+| --------------------------------- | -------------------- | --------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| dispute created (`opened`)        | `dispute_opened`     | Dr disputed_funds_held / Cr merchant_balance (disputed amount); Dr dispute_fees / Cr merchant_balance (received fee)                                      |
+| `evidence_due -> submitted`       | `evidence_submitted` | Dr dispute_fees / Cr merchant_balance (countered fee)                                                                                                     |
+| `submitted -> won`                | `dispute_won`        | Dr merchant_balance / Cr disputed_funds_held (disputed amount); Dr merchant_balance / Cr dispute_fees (the countered fee actually expensed, nothing else) |
+| `submitted -> lost`, `-> expired` | `funds_written_off`  | Dr dispute_losses / Cr disputed_funds_held (disputed amount). Both fees stay expensed                                                                     |
+
+An `expired` case never submitted evidence, so it never incurred a countered fee.
+
+**Fee amounts.** Ledger code never hard-codes a fee. Amounts come from the fee details in the
+Stripe webhook payload when present; otherwise from a configured default per currency
+(configuration arrives with webhook intake in phase 3, and every use of a default is flagged in
+the docs).
+
+**Unverified.** What Stripe **test-mode** webhook payloads actually contain (whether the
+received and countered fees appear in `balance_transactions[].fee_details`, and when) has
+**not** been verified. This must be checked against real test-mode events in phase 3 before
+relying on it.
+
+**Consequences.** Winning a dispute still costs the received fee. The database enforces that a
+dispute's net countered fee is zero once won, that `expired` disputes carry no
+`evidence_submitted` entry, and that each lifecycle entry exists at most once per dispute (see
+ARCHITECTURE.md, "Ledger design").
 
 ---
 
@@ -64,3 +95,53 @@ are pre-dispute and move no funds.
 
 **Decision.** Webhooks for disputes in `warning_*` statuses are recorded in `webhook_events`
 and acknowledged, but do not create cases. Listed under "Known limitations".
+
+---
+
+## ADR-005: Raw SQL with `pg`, no ORM
+
+**Status:** accepted (phase 1)
+
+**Context.** The project's guarantees are database features: constraint triggers, partial
+unique indexes, `FOR UPDATE`, `SKIP LOCKED`, transaction-local settings. ORMs tend to hide
+these, generate queries the author didn't write, and encourage enforcing rules in app code.
+
+**Decision.** SQL migrations (node-pg-migrate, `.sql` files) and parameterized queries through
+`pg`. Small typed repository functions wrap the queries.
+
+**Consequences.** More boilerplate when mapping rows to types; in exchange, every query that
+touches money is visible in review and testable as written.
+
+---
+
+## ADR-006: Ledger balance and state consistency as DEFERRABLE INITIALLY DEFERRED constraint triggers
+
+**Status:** accepted (phase 1)
+
+**Context.** A `CHECK` constraint sees one row, and an immediate trigger sees an entry that is
+still half-written. "This entry's postings sum to zero" and "this dispute's ledger matches its
+state" are properties of a set of rows that is complete only at the end of the transaction.
+
+**Decision.** Constraint triggers declared `DEFERRABLE INITIALLY DEFERRED`, firing per inserted
+row and checking at `COMMIT`. They fire on both `postings` and `journal_entries`, so an entry with
+no postings is caught too. Postings may only be inserted in the entry's own transaction, so a
+committed entry cannot be changed by appending rows later.
+
+**Consequences.** A violating transaction fails at `COMMIT`, so callers must treat COMMIT errors
+as normal failures (`withTransaction` does). Checks run once per inserted row; with ≤ 4 postings
+per entry that is negligible. Benchmarked in phase 7.
+
+---
+
+## ADR-007: Signed posting amounts
+
+**Status:** accepted (phase 1)
+
+**Context.** Postings can be stored as `(debit, credit)` columns, as `direction + amount`, or as
+one signed amount.
+
+**Decision.** One signed `bigint amount_cents` with `CHECK (amount_cents <> 0)`: positive is a
+debit, negative a credit. The `trial_balance` view presents debit and credit columns for humans.
+
+**Consequences.** Balance checks are `sum() = 0` with no case analysis. The convention must be
+stated wherever amounts are shown; it is in the migration header and in ARCHITECTURE.md.
