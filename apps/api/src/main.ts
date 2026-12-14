@@ -23,6 +23,7 @@ async function main(): Promise<void> {
     feeDefaults: env.DISPUTE_FEE_DEFAULTS,
     cookie: { secure: env.COOKIE_SECURE, sameSite: env.COOKIE_SAMESITE },
     isShuttingDown: () => shuttingDown,
+    trustProxyHops: env.TRUST_PROXY_HOPS,
     logger: {
       level: env.LOG_LEVEL,
       redact: [
@@ -61,10 +62,13 @@ async function main(): Promise<void> {
 
   const shutdown = async (signal: string): Promise<void> => {
     if (shuttingDown) return;
-    shuttingDown = true; // /readyz now answers 503 so a load balancer drains us
-    app.log.info({ signal }, 'shutting down');
+    shuttingDown = true; // /readyz now answers 503 so a load balancer stops sending us traffic
+    app.log.info({ signal, drainMs: env.SHUTDOWN_DRAIN_MS }, 'shutting down');
     stop.abort(); // background loops finish their current item, then exit
-    await app.close(); // stop accepting connections; wait for in-flight requests
+    // Keep accepting requests (readiness = 503) for the drain period, then close the listener
+    // and wait for every in-flight request to finish.
+    if (env.SHUTDOWN_DRAIN_MS > 0) await new Promise((r) => setTimeout(r, env.SHUTDOWN_DRAIN_MS));
+    await app.close();
     await background;
     await pool.end();
     app.log.info('shutdown complete');

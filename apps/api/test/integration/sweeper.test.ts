@@ -191,4 +191,44 @@ describe('deadline sweeper', () => {
     }
     expect((await sweepOnce({ pool: db.pool })).expired).not.toContain(id);
   });
+
+  it('runSweeper clears a backlog bigger than one batch in a single run, and purges expired sessions', async () => {
+    const ids: number[] = [];
+    for (let i = 0; i < 12; i++) ids.push((await disputeViaWebhook(db.pool, { dueBy: PAST() })).id);
+    const { upsertAdmin, createSession } = await import('../../src/auth/sessions.js');
+    const userId = await upsertAdmin(db.pool, 'sweeper-session-user', 'a long enough password');
+    await createSession(db.pool, userId);
+    await db.pool.query(
+      "UPDATE sessions SET created_at = now() - interval '2 days', expires_at = now() - interval '1 second' WHERE user_id = $1",
+      [userId],
+    );
+    const { runSweeper } = await import('../../src/sweeper/sweeper.js');
+    const stop = new AbortController();
+    const run = runSweeper({
+      pool: db.pool,
+      batchSize: 5,
+      signal: stop.signal,
+      intervalMs: 60_000,
+    });
+    for (let i = 0; i < 100; i++) {
+      const left = await count(db.pool, "disputes WHERE id = ANY($1) AND status <> 'expired'", [
+        ids,
+      ]);
+      if (left === 0) break;
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    expect(await count(db.pool, "disputes WHERE id = ANY($1) AND status <> 'expired'", [ids])).toBe(
+      0,
+    );
+    for (
+      let i = 0;
+      i < 50 && (await count(db.pool, 'sessions WHERE user_id = $1', [userId])) > 0;
+      i++
+    ) {
+      await new Promise((r) => setTimeout(r, 50));
+    }
+    expect(await count(db.pool, 'sessions WHERE user_id = $1', [userId])).toBe(0);
+    stop.abort();
+    await run;
+  });
 });

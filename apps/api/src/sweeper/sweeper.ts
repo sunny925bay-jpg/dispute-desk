@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { setTimeout as sleep } from 'node:timers/promises';
 import type pg from 'pg';
+import { purgeExpiredSessions } from '../auth/sessions.js';
 import { transitionDispute } from '../disputes/lifecycle.js';
 import type { WorkerLogger } from '../outbox/worker.js';
 
@@ -71,9 +72,20 @@ export async function sweepOnce(
 export async function runSweeper(
   opts: SweeperOptions & { signal: AbortSignal; intervalMs?: number },
 ): Promise<void> {
-  while (!opts.signal.aborted) {
+  const batch = opts.batchSize ?? 100;
+  // A function, so the compiler does not assume the flag cannot change across awaits.
+  const aborted = (): boolean => opts.signal.aborted;
+  while (!aborted()) {
     try {
-      await sweepOnce(opts);
+      // Keep sweeping while batches come back full, so a backlog (e.g. after downtime) is
+      // cleared now rather than one batch per interval.
+      let r = await sweepOnce(opts);
+      while (!aborted() && r.expired.length > 0 && r.expired.length + r.failed.length >= batch) {
+        r = await sweepOnce(opts);
+      }
+      // Housekeeping on the same cadence: expired admin sessions.
+      const purged = await purgeExpiredSessions(opts.pool);
+      if (purged > 0) opts.log?.info({ purged }, 'purged expired sessions');
     } catch (err) {
       opts.log?.error({ err: err instanceof Error ? err.message : String(err) }, 'sweeper error');
     }

@@ -32,6 +32,11 @@ const EnvSchema = z.object({
   // app is served from another site without a proxy) requires Secure.
   COOKIE_SECURE: boolish.optional(),
   COOKIE_SAMESITE: z.enum(['Lax', 'Strict', 'None']).default('Lax'),
+  // Reverse-proxy hops in front of the app (Render: 1). 0 = use the socket address.
+  TRUST_PROXY_HOPS: z.coerce.number().int().min(0).max(5).default(0),
+  // On SIGTERM, keep serving (with /readyz = 503) this long so a load balancer stops routing
+  // new requests here before the listener closes.
+  SHUTDOWN_DRAIN_MS: z.coerce.number().int().min(0).max(20_000).default(0),
 });
 
 export type Env = Omit<z.infer<typeof EnvSchema>, 'DISPUTE_FEE_DEFAULTS' | 'COOKIE_SECURE'> & {

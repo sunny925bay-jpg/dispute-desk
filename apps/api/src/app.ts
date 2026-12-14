@@ -5,7 +5,12 @@ import Fastify, {
   type FastifyServerOptions,
 } from 'fastify';
 import type pg from 'pg';
-import { NotFoundError, RefundError, VersionConflictError } from './disputes/errors.js';
+import {
+  InvalidCursorError,
+  NotFoundError,
+  RefundError,
+  VersionConflictError,
+} from './disputes/errors.js';
 import type { FeeDefaults } from './ledger/fees.js';
 import { MissingFeeDefaultError } from './ledger/fees.js';
 import { apiRoutes } from './http/api-routes.js';
@@ -22,12 +27,18 @@ export interface AppOptions {
   cookie?: Omit<CookieOptions, 'maxAgeSec'>;
   logger?: FastifyServerOptions['logger'];
   isShuttingDown?: () => boolean;
+  /**
+   * Number of trusted reverse-proxy hops in front of the app (Render: 1). Without it, req.ip is
+   * the proxy's address and the login brake would key every client together (ADR-016).
+   */
+  trustProxyHops?: number;
 }
 
 const REQUEST_ID = /^[A-Za-z0-9._-]{1,128}$/;
 
 function mapDomainError(err: unknown): HttpError | undefined {
   if (err instanceof NotFoundError) return new HttpError(404, 'not_found', err.message);
+  if (err instanceof InvalidCursorError) return new HttpError(400, 'invalid_cursor', err.message);
   if (err instanceof VersionConflictError) {
     return new HttpError(
       409,
@@ -49,6 +60,8 @@ function mapDomainError(err: unknown): HttpError | undefined {
 export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
   const app = Fastify({
     logger: opts.logger ?? false,
+    // Trust exactly N proxy hops (closest first); never a client-supplied X-Forwarded-For.
+    trustProxy: (_addr: string, hop: number) => hop < (opts.trustProxyHops ?? 0),
     // Honour a well-formed incoming X-Request-Id (e.g. from a proxy), else generate one.
     // Validated so a client cannot inject arbitrary text into our logs.
     requestIdHeader: false,

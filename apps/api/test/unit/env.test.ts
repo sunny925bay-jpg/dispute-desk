@@ -25,6 +25,8 @@ describe('loadEnv', () => {
       SWEEPER_INTERVAL_MS: 60_000,
       COOKIE_SECURE: false,
       COOKIE_SAMESITE: 'Lax',
+      TRUST_PROXY_HOPS: 0,
+      SHUTDOWN_DRAIN_MS: 0,
     });
   });
 
