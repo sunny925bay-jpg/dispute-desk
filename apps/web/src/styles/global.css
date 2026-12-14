@@ -143,3 +143,8 @@ textarea {
   text-align: right;
   white-space: nowrap;
 }
+.page-standalone {
+  max-width: 72rem;
+  margin: 0 auto;
+  padding: 1.5rem 1rem;
+}

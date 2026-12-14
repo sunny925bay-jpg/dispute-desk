@@ -9,7 +9,7 @@ export function RequireAuth({ children }: { children: ReactNode }) {
   const location = useLocation();
   if (session.isPending) {
     return (
-      <main id="main" style={{ maxWidth: '72rem', margin: '0 auto', padding: '1.5rem 1rem' }}>
+      <main id="main" className="page-standalone">
         <h1>Dispute Desk</h1>
         <Loading label="Checking your session…" />
       </main>

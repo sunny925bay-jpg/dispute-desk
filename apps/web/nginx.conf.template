@@ -3,8 +3,20 @@ server {
   listen 8080;
   server_name _;
   root /usr/share/nginx/html;
+  server_tokens off;
 
-  # Same-origin API: the browser never talks to the API host directly.
+  gzip on;
+  gzip_types text/css application/javascript application/json image/svg+xml;
+
+  # On every response, including assets, proxied API responses and errors ("always").
+  # CSP: everything same-origin; no inline scripts or styles (the app uses neither).
+  add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'" always;
+  add_header X-Content-Type-Options nosniff always;
+  add_header Referrer-Policy same-origin always;
+  add_header X-Frame-Options DENY always;
+
+  # Same-origin API: the browser never talks to the API host directly. nginx resolves the
+  # upstream name once at start: after recreating the api container, restart web too.
   location /api/ {
     proxy_pass ${API_UPSTREAM};
     proxy_set_header Host $host;
@@ -16,15 +28,19 @@ server {
   location = /readyz { proxy_pass ${API_UPSTREAM}; }
 
   # Long-cache fingerprinted assets; never cache the HTML shell.
+  # NOTE: an add_header inside a location replaces the server-level ones, so they are repeated.
   location /assets/ {
     add_header Cache-Control "public, max-age=31536000, immutable";
+    add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'" always;
+    add_header X-Content-Type-Options nosniff always;
     try_files $uri =404;
   }
   location / {
     add_header Cache-Control "no-cache";
-    add_header X-Content-Type-Options nosniff;
-    add_header Referrer-Policy same-origin;
-    add_header X-Frame-Options DENY;
+    add_header Content-Security-Policy "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; object-src 'none'; base-uri 'none'; frame-ancestors 'none'; form-action 'self'" always;
+    add_header X-Content-Type-Options nosniff always;
+    add_header Referrer-Policy same-origin always;
+    add_header X-Frame-Options DENY always;
     try_files $uri /index.html;
   }
 }
