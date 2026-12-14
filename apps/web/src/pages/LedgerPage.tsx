@@ -57,59 +57,61 @@ export function LedgerPage() {
       {rows.length === 0 ? (
         <Empty>No ledger entries yet.</Empty>
       ) : (
-        totals.map((t) => (
-          <section key={t.currency} aria-labelledby={`tb-${t.currency}`} className="card">
-            <table className={styles.table}>
-              <caption id={`tb-${t.currency}`}>Trial balance in {t.currency}</caption>
-              <thead>
-                <tr>
-                  <th scope="col">Account</th>
-                  <th scope="col" className="num">
-                    Debits
-                  </th>
-                  <th scope="col" className="num">
-                    Credits
-                  </th>
-                  <th scope="col" className="num">
-                    Net (debit − credit)
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {rows
-                  .filter((r) => r.currency === t.currency)
-                  .map((r) => (
-                    <tr key={r.accountCode}>
-                      <th scope="row">{ACCOUNT_LABEL[r.accountCode] ?? r.accountCode}</th>
-                      <td className="num">
-                        {fmt({ amountCents: r.debitCents, currency: r.currency })}
-                      </td>
-                      <td className="num">
-                        {fmt({ amountCents: r.creditCents, currency: r.currency })}
-                      </td>
-                      <td className="num">
-                        {fmt({ amountCents: r.netCents, currency: r.currency })}
-                      </td>
-                    </tr>
-                  ))}
-              </tbody>
-              <tfoot>
-                <tr>
-                  <th scope="row">Total</th>
-                  <td className="num">
-                    {fmt({ amountCents: t.debitCents, currency: t.currency })}
-                  </td>
-                  <td className="num">
-                    {fmt({ amountCents: t.creditCents, currency: t.currency })}
-                  </td>
-                  <td className="num">
-                    <strong>{fmt({ amountCents: t.netCents, currency: t.currency })}</strong>
-                  </td>
-                </tr>
-              </tfoot>
-            </table>
-          </section>
-        ))
+        <div className={styles.tables}>
+          {totals.map((t) => (
+            <section key={t.currency} aria-labelledby={`tb-${t.currency}`} className="card">
+              <table className={styles.table}>
+                <caption id={`tb-${t.currency}`}>Trial balance in {t.currency}</caption>
+                <thead>
+                  <tr>
+                    <th scope="col">Account</th>
+                    <th scope="col" className="num">
+                      Debits
+                    </th>
+                    <th scope="col" className="num">
+                      Credits
+                    </th>
+                    <th scope="col" className="num">
+                      Net (debit − credit)
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {rows
+                    .filter((r) => r.currency === t.currency)
+                    .map((r) => (
+                      <tr key={r.accountCode}>
+                        <th scope="row">{ACCOUNT_LABEL[r.accountCode] ?? r.accountCode}</th>
+                        <td className="num">
+                          {fmt({ amountCents: r.debitCents, currency: r.currency })}
+                        </td>
+                        <td className="num">
+                          {fmt({ amountCents: r.creditCents, currency: r.currency })}
+                        </td>
+                        <td className="num">
+                          {fmt({ amountCents: r.netCents, currency: r.currency })}
+                        </td>
+                      </tr>
+                    ))}
+                </tbody>
+                <tfoot>
+                  <tr>
+                    <th scope="row">Total</th>
+                    <td className="num">
+                      {fmt({ amountCents: t.debitCents, currency: t.currency })}
+                    </td>
+                    <td className="num">
+                      {fmt({ amountCents: t.creditCents, currency: t.currency })}
+                    </td>
+                    <td className="num">
+                      <strong>{fmt({ amountCents: t.netCents, currency: t.currency })}</strong>
+                    </td>
+                  </tr>
+                </tfoot>
+              </table>
+            </section>
+          ))}
+        </div>
       )}
     </>
   );

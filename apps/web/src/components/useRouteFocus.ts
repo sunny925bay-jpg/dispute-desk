@@ -1,9 +1,11 @@
 import { useEffect } from 'react';
 import { useLocation } from 'react-router';
 
-// True until the first route has rendered: on the initial document load the browser's own
-// behaviour (first Tab reaches the skip link) is right, so focus is left alone.
-let initialDocumentLoad = true;
+// The last path focus was handled for. null = nothing rendered yet (initial document load,
+// where the browser's own behaviour, first Tab reaching the skip link, is right). Comparing
+// paths, rather than counting effect runs, keeps React StrictMode's double-invoked effects in
+// development from being mistaken for a navigation.
+let lastPath: string | null = null;
 
 /**
  * After every in-app navigation, move focus to the new page's <h1> so keyboard and screen-reader
@@ -13,10 +15,11 @@ let initialDocumentLoad = true;
 export function useRouteFocus(): void {
   const { pathname } = useLocation();
   useEffect(() => {
-    if (initialDocumentLoad) {
-      initialDocumentLoad = false;
+    if (lastPath === null || lastPath === pathname) {
+      lastPath = pathname;
       return;
     }
+    lastPath = pathname;
     const t = requestAnimationFrame(() => {
       const h1 = document.querySelector<HTMLElement>('main h1');
       if (h1) {

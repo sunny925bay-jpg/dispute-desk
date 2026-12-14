@@ -65,9 +65,6 @@
 .table .num {
   text-align: right;
 }
-section + section {
-  margin-top: 1rem;
-}
 @media (max-width: 40rem) {
   .table {
     font-size: 0.875rem;
@@ -76,4 +73,8 @@ section + section {
   .table td {
     padding: 0.375rem 0.25rem;
   }
+}
+.tables {
+  display: grid;
+  gap: 1rem;
 }
