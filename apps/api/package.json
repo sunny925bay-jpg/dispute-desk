@@ -6,12 +6,19 @@
   "scripts": {
     "build": "tsc -p tsconfig.build.json",
     "typecheck": "tsc -p tsconfig.json --noEmit",
-    "test": "vitest run"
+    "test": "vitest run",
+    "test:unit": "vitest run --project unit",
+    "test:integration": "vitest run --project integration",
+    "migrate": "node-pg-migrate --migrations-dir migrations --migration-file-language sql"
   },
   "dependencies": {
+    "node-pg-migrate": "^9.0.1",
+    "pg": "^8.23.1",
     "zod": "^4.6.7"
   },
   "devDependencies": {
+    "@types/pg": "^8.23.1",
+    "fast-check": "^4.11.0",
     "vitest": "^5.1.2"
   }
 }
