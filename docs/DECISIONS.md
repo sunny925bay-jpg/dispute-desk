@@ -553,7 +553,7 @@ the click itself. The assertion that the filter applies is unchanged.
 **Tests changed.**
 
 - `client.test.ts`: the retry expectation changed from 30 to 18 attempts, because the budget
-  itself was corrected to match the documented ~90 s.
+  itself was corrected to about 82 s (18 retries; asserted by the test).
 - `keyboard.spec.ts`: the skip-link check now runs after a page reload. After in-app
   navigation, focus deliberately goes to the heading rather than the top of the document.
 

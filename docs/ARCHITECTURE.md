@@ -1,7 +1,7 @@
 # Architecture
 
 > Living document. Each section is written by the phase that builds it. Nothing here describes
-> behavior that has not been implemented and tested. Sections marked _Phase N_ are not built yet.
+> behavior that has not been implemented and tested.
 
 ## Overview
 
@@ -31,16 +31,18 @@ scripts/                      demo, audit, screenshots
 
 ## Data model
 
-| Table             | Purpose                                                     | Mutability                                                |
-| ----------------- | ----------------------------------------------------------- | --------------------------------------------------------- |
-| `disputes`        | One row per Stripe dispute (the case)                       | `status`, `reason`, `evidence_due_by` only; never deleted |
-| `dispute_events`  | Append-only audit log: creation, every status change, notes | Insert only                                               |
-| `ledger_accounts` | Chart of accounts (4 seeded rows)                           | Existing rows immutable; new accounts may be added        |
-| `journal_entries` | One business event in the ledger                            | Insert only                                               |
-| `postings`        | Signed debit/credit lines of an entry                       | Insert only, and only in the entry's own transaction      |
-| `trial_balance`   | View: debits, credits and net per account and currency      | n/a                                                       |
-
-`webhook_events` and `outbox` arrive with webhook intake in phase 3.
+| Table             | Purpose                                                                           | Mutability                                                |
+| ----------------- | --------------------------------------------------------------------------------- | --------------------------------------------------------- |
+| `disputes`        | One row per Stripe dispute (the case)                                             | `status`, `reason`, `evidence_due_by` only; never deleted |
+| `dispute_events`  | Append-only audit log: creation, every status change, notes                       | Insert only                                               |
+| `ledger_accounts` | Chart of accounts (5 seeded rows)                                                 | Existing rows immutable; new accounts may be added        |
+| `journal_entries` | One business event in the ledger                                                  | Insert only                                               |
+| `postings`        | Signed debit/credit lines of an entry                                             | Insert only, and only in the entry's own transaction      |
+| `trial_balance`   | View: debits, credits and net per account and currency                            | n/a                                                       |
+| `webhook_events`  | Every verified Stripe event, deduplicated by `stripe_event_id` (raw payload kept) | Only `processed_at` may change; never deleted             |
+| `outbox`          | Work queue: one row per dispute event to apply (attempts, backoff, dead letters)  | Updated by the worker only                                |
+| `admin_users`     | Admin accounts with argon2id password hashes                                      | Updated by `admin:create`                                 |
+| `sessions`        | Server-side sessions keyed by SHA-256 of the cookie token, with CSRF token        | Deleted on logout/expiry                                  |
 
 Column choices:
 
@@ -181,17 +183,19 @@ Double-entry, from the merchant's point of view. Postings carry a **signed** amo
 | `disputed_funds_held` | asset   | Disputed funds withdrawn pending outcome |
 | `dispute_fees`        | expense | Received and countered dispute fees      |
 | `dispute_losses`      | expense | Disputed funds written off               |
+| `customer_refunds`    | expense | Partial refunds to cardholders (ADR-015) |
 
 Lifecycle entries (see [ADR-002](./DECISIONS.md) for the Stripe fee policy):
 
-| Transition                        | Entry kind           | Dr                  | Cr                  | Amount             |
-| --------------------------------- | -------------------- | ------------------- | ------------------- | ------------------ |
-| created (`opened`)                | `dispute_opened`     | disputed_funds_held | merchant_balance    | disputed amount    |
-|                                   |                      | dispute_fees        | merchant_balance    | received fee       |
-| `evidence_due -> submitted`       | `evidence_submitted` | dispute_fees        | merchant_balance    | countered fee      |
-| `submitted -> won`                | `dispute_won`        | merchant_balance    | disputed_funds_held | disputed amount    |
-|                                   |                      | merchant_balance    | dispute_fees        | countered fee only |
-| `submitted -> lost`, `-> expired` | `funds_written_off`  | dispute_losses      | disputed_funds_held | disputed amount    |
+| Transition                            | Entry kind           | Dr                  | Cr                  | Amount                                           |
+| ------------------------------------- | -------------------- | ------------------- | ------------------- | ------------------------------------------------ |
+| created (`opened`)                    | `dispute_opened`     | disputed_funds_held | merchant_balance    | disputed amount                                  |
+|                                       |                      | dispute_fees        | merchant_balance    | received fee                                     |
+| `evidence_due -> submitted`           | `evidence_submitted` | dispute_fees        | merchant_balance    | countered fee                                    |
+| `submitted -> won`                    | `dispute_won`        | merchant_balance    | disputed_funds_held | disputed amount                                  |
+|                                       |                      | merchant_balance    | dispute_fees        | countered fee only                               |
+| `submitted -> lost`, `-> expired`     | `funds_written_off`  | dispute_losses      | disputed_funds_held | disputed amount                                  |
+| agent refund (not after lost/expired) | `partial_refund`     | customer_refunds    | merchant_balance    | refund amount; total ≤ disputed amount (ADR-015) |
 
 A zero fee produces no fee postings (and a zero countered fee produces no
 `evidence_submitted` entry at all, since an entry needs at least two postings). Fee amounts are
@@ -230,7 +234,7 @@ row, so a concurrent status change waits and then re-checks against the committe
 
 **Who can bypass this:** a superuser **or the table owner** can disable triggers
 (`ALTER TABLE ... DISABLE TRIGGER`); `session_replication_role` needs superuser. Production
-should run the app as a role that neither owns the tables nor is a superuser (phase 6). Local
+should run the app as a role that neither owns the tables nor is a superuser (ADR-020). Local
 dev, tests and CI use the owner role.
 
 **Corrections:** postings are never edited. A correction is a `reversal` entry that exactly
@@ -249,7 +253,7 @@ racing to settle the same dispute (exactly one wins).
 
 Ledger entries are derived from **dispute state transitions**. Those are driven by the
 `status` field of Stripe's `charge.dispute.created`, `charge.dispute.updated` and
-`charge.dispute.closed` events (the exact status mapping is built in phase 2), and by agent
+`charge.dispute.closed` events (see "Stripe status mapping"), and by agent
 actions in this app. Fee amounts come from the dispute's balance-transaction fee details in
 the payload when present, otherwise from a configured per-currency default (phase 3; flagged
 when used). What test-mode payloads actually contain is **unverified** (ADR-002).
@@ -516,7 +520,7 @@ SELECT o.id, w.stripe_event_id, w.type, o.attempts, o.last_error, o.dead_at
  WHERE o.dead_at IS NOT NULL ORDER BY o.dead_at DESC;
 ```
 
-(Phase 4 adds `GET /api/admin/dead-letters` for the same list.) After fixing the cause, for
+(`GET /api/admin/dead-letters` returns the same list.) After fixing the cause, for
 example by adding a missing `DISPUTE_FEE_DEFAULTS` entry, re-queue one event:
 
 ```sql
