@@ -5,6 +5,23 @@ import { StripeEventSchema } from '../stripe/events.js';
 import { recordStripeEvent } from '../webhooks/intake.js';
 import { sendError } from './errors.js';
 
+/**
+ * Postgres jsonb cannot store U+0000. A signed payload containing it would fail with a 500 on
+ * every Stripe retry, forever. Replace it with U+FFFD in stored strings and keys (the signature
+ * was already verified over the untouched raw bytes).
+ */
+export function stripNul(value: unknown): unknown {
+  if (typeof value === 'string')
+    return value.includes('\u0000') ? value.replaceAll('\u0000', '\uFFFD') : value;
+  if (Array.isArray(value)) return value.map(stripNul);
+  if (value !== null && typeof value === 'object') {
+    return Object.fromEntries(
+      Object.entries(value).map(([k, v]) => [stripNul(k) as string, stripNul(v)]),
+    );
+  }
+  return value;
+}
+
 export interface WebhookRouteOptions {
   pool: pg.Pool;
   webhookSecret: string;
@@ -55,7 +72,7 @@ export async function webhookRoutes(
 
     let json: unknown;
     try {
-      json = JSON.parse(raw.toString('utf8'));
+      json = stripNul(JSON.parse(raw.toString('utf8')));
     } catch {
       return sendError(reply, 400, 'invalid_json', 'body is not valid JSON');
     }

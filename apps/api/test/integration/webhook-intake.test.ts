@@ -146,6 +146,25 @@ describe('POST /webhooks/stripe (intake)', () => {
     expect(await outboxFor(event.id)).toBe(1);
   });
 
+  it('a signed payload containing U+0000 is stored (as U+FFFD) instead of failing forever', async () => {
+    const event = disputeEvent({ reason: 'fraud\u0000ulent' });
+    const res = await postEvent(app, event);
+    expect(res.statusCode).toBe(200);
+    const { rows } = await db.pool.query<{ reason: string }>(
+      "SELECT payload->'data'->'object'->>'reason' AS reason FROM webhook_events WHERE stripe_event_id = $1",
+      [event.id],
+    );
+    expect(rows[0]?.reason).toBe('fraud\uFFFDulent');
+  });
+
+  it('an oversized body is rejected with 413 payload_too_large', async () => {
+    const res = await postEvent(app, null, {
+      rawBody: JSON.stringify({ pad: 'x'.repeat(1_100_000) }),
+    });
+    expect(res.statusCode).toBe(413);
+    expect(res.json<{ error: { code: string } }>().error.code).toBe('payload_too_large');
+  });
+
   it('stored payloads are immutable (only processed_at may change)', async () => {
     const event = disputeEvent();
     await postEvent(app, event);

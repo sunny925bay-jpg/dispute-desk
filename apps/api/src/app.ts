@@ -29,16 +29,17 @@ export async function buildApp(opts: AppOptions): Promise<FastifyInstance> {
   app.setErrorHandler<FastifyError>((err, req, reply) => {
     const status =
       typeof err.statusCode === 'number' && err.statusCode >= 400 ? err.statusCode : 500;
-    if (status >= 500) req.log.error({ err }, 'unhandled error');
-    void reply
-      .code(status)
-      .send(
-        errorBody(
-          status >= 500 ? 'internal' : 'bad_request',
-          status >= 500 ? 'internal server error' : err.message,
-          req.id,
-        ),
-      );
+    if (status >= 500) {
+      req.log.error({ err }, 'unhandled error');
+      return reply.code(500).send(errorBody('internal', 'internal server error', req.id));
+    }
+    const code =
+      status === 413
+        ? 'payload_too_large'
+        : status === 415
+          ? 'unsupported_media_type'
+          : 'bad_request';
+    return reply.code(status).send(errorBody(code, err.message, req.id));
   });
   app.setNotFoundHandler((req, reply) => {
     void reply
