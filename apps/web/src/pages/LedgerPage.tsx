@@ -11,8 +11,18 @@ export function LedgerPage() {
     document.title = 'Ledger · Dispute Desk';
   }, []);
 
-  if (tb.isPending) return <Loading label="Loading trial balance…" />;
-  if (tb.error) return <ErrorState error={tb.error} onRetry={() => void tb.refetch()} />;
+  if (tb.isPending || tb.error) {
+    return (
+      <>
+        <h1>Ledger</h1>
+        {tb.error ? (
+          <ErrorState error={tb.error} onRetry={() => void tb.refetch()} />
+        ) : (
+          <Loading label="Loading trial balance…" />
+        )}
+      </>
+    );
+  }
   const { rows, totals, balanced } = tb.data;
 
   return (

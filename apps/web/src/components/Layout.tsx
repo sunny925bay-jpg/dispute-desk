@@ -1,11 +1,14 @@
 import { NavLink, Outlet, useNavigate } from 'react-router';
 import { useLogout, useSession } from '../api/hooks';
 import styles from './Layout.module.css';
+import { useRouteFocus } from './useRouteFocus';
 
 export function Layout() {
   const session = useSession();
   const logout = useLogout();
   const navigate = useNavigate();
+  useRouteFocus();
+
   return (
     <>
       <a className="skip-link" href="#main">
@@ -39,9 +42,10 @@ export function Layout() {
               <button
                 type="button"
                 className="button secondary"
+                disabled={logout.isPending}
                 onClick={() => {
                   logout.mutate(undefined, {
-                    onSettled: () => {
+                    onSuccess: () => {
                       void navigate('/login', { replace: true });
                     },
                   });
@@ -49,6 +53,11 @@ export function Layout() {
               >
                 Sign out
               </button>
+              {logout.error ? (
+                <span role="alert" className={styles.logoutError}>
+                  Sign-out failed; you are still signed in. Try again.
+                </span>
+              ) : null}
             </div>
           ) : null}
         </div>

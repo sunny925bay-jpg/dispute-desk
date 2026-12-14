@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type { ComponentProps } from 'react';
 import { Link, useLocation, useNavigate, useSearchParams } from 'react-router';
 import { useDisputes } from '../api/hooks';
@@ -27,6 +27,10 @@ export function DisputeListPage() {
   const statuses = parseStatuses(params.get('status'));
   const q = params.get('q') ?? '';
   const cursor = params.get('cursor');
+  // Optional ?limit= (5-100) for shareable views and tests; anything else falls back to 20.
+  const limitParam = Number(params.get('limit'));
+  const limit =
+    Number.isInteger(limitParam) && limitParam >= 5 && limitParam <= 100 ? limitParam : PAGE_SIZE;
   // Cursors of the pages before this one, so "Previous page" works (kept in history state).
   const trail = ((location.state as { trail?: string[] } | null)?.trail ?? []).slice();
   const [search, setSearch] = useState(q);
@@ -36,7 +40,17 @@ export function DisputeListPage() {
     setShownQ(q);
     setSearch(q);
   }
-  const list = useDisputes({ statuses, q, cursor, limit: PAGE_SIZE });
+  const list = useDisputes({ statuses, q, cursor, limit });
+  // After Previous/Next, move focus to the page indicator: the button just used may now be
+  // disabled (first/last page), and focus must not fall back to <body>.
+  const pagerRef = useRef<HTMLSpanElement>(null);
+  const pagerFocus = useRef(false);
+  useEffect(() => {
+    if (pagerFocus.current && !list.isFetching) {
+      pagerFocus.current = false;
+      pagerRef.current?.focus();
+    }
+  }, [cursor, list.isFetching]);
 
   useEffect(() => {
     document.title = 'Disputes · Dispute Desk';
@@ -48,6 +62,7 @@ export function DisputeListPage() {
     const qq = next.q ?? q;
     if (st.length > 0) p.set('status', st.join(','));
     if (qq) p.set('q', qq);
+    if (limit !== PAGE_SIZE) p.set('limit', String(limit));
     setParams(p); // filters reset pagination
   };
 
@@ -63,6 +78,7 @@ export function DisputeListPage() {
   const goNext = (next: string) => {
     const p = new URLSearchParams(params);
     p.set('cursor', next);
+    pagerFocus.current = true;
     void navigate({ search: p.toString() }, { state: { trail: [...trail, cursor ?? ''] } });
   };
   const goPrev = () => {
@@ -70,6 +86,7 @@ export function DisputeListPage() {
     const prev = trail.pop();
     if (prev) p.set('cursor', prev);
     else p.delete('cursor');
+    pagerFocus.current = true;
     void navigate({ search: p.toString() }, { state: { trail } });
   };
 
@@ -137,25 +154,33 @@ export function DisputeListPage() {
           </Empty>
         ) : (
           <>
-            <table className={styles.table}>
+            <table className={styles.table} role="table">
               <caption className="visually-hidden">
                 Disputes, newest first, page {pageNumber}
               </caption>
-              <thead>
-                <tr>
-                  <th scope="col">Case</th>
-                  <th scope="col" className="num">
+              <thead role="rowgroup">
+                <tr role="row">
+                  <th role="columnheader" scope="col">
+                    Case
+                  </th>
+                  <th role="columnheader" scope="col" className="num">
                     Amount
                   </th>
-                  <th scope="col">Status</th>
-                  <th scope="col">Evidence deadline</th>
-                  <th scope="col">Reason</th>
+                  <th role="columnheader" scope="col">
+                    Status
+                  </th>
+                  <th role="columnheader" scope="col">
+                    Evidence deadline
+                  </th>
+                  <th role="columnheader" scope="col">
+                    Reason
+                  </th>
                 </tr>
               </thead>
-              <tbody>
+              <tbody role="rowgroup">
                 {list.data.items.map((d) => (
-                  <tr key={d.id}>
-                    <td data-label="Case">
+                  <tr role="row" key={d.id}>
+                    <td role="cell" data-label="Case">
                       <Link to={`/disputes/${String(d.id)}`}>
                         Case #{d.id}
                         <span className="visually-hidden">, {d.stripeDisputeId}</span>
@@ -164,16 +189,18 @@ export function DisputeListPage() {
                         {d.stripeDisputeId}
                       </div>
                     </td>
-                    <td data-label="Amount" className="num">
+                    <td role="cell" data-label="Amount" className="num">
                       {fmt(d.amount)}
                     </td>
-                    <td data-label="Status">
+                    <td role="cell" data-label="Status">
                       <StatusBadge status={d.status} />
                     </td>
-                    <td data-label="Deadline">
+                    <td role="cell" data-label="Evidence deadline">
                       <Deadline dueBy={d.evidenceDueBy} status={d.status} />
                     </td>
-                    <td data-label="Reason">{d.reason.replaceAll('_', ' ')}</td>
+                    <td role="cell" data-label="Reason">
+                      {d.reason.replaceAll('_', ' ')}
+                    </td>
                   </tr>
                 ))}
               </tbody>
@@ -187,7 +214,9 @@ export function DisputeListPage() {
               >
                 Previous page
               </button>
-              <span aria-live="polite">Page {pageNumber}</span>
+              <span ref={pagerRef} tabIndex={-1} aria-live="polite">
+                Page {pageNumber}
+              </span>
               <button
                 type="button"
                 className="button secondary"

@@ -50,3 +50,14 @@
 .main:focus {
   outline: none;
 }
+.logoutError {
+  color: #991b1b;
+  font-weight: 600;
+}
+.main h1:focus {
+  outline: none;
+}
+.main h1:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}
