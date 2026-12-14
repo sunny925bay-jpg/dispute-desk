@@ -29,7 +29,7 @@ export interface NewDispute {
 export async function openDispute(
   client: Queryable,
   input: NewDispute,
-  fees: { receivedFeeCents: number },
+  fees: { receivedFeeCents: number; receivedFeeSource?: string },
   actor: Actor,
 ): Promise<number> {
   await setActor(client, actor);
@@ -52,6 +52,7 @@ export async function openDispute(
     disputeOpenedEntry(
       { id, amountCents: input.amountCents, currency: input.currency },
       fees.receivedFeeCents,
+      fees.receivedFeeSource,
     ),
   );
   return id;
@@ -59,7 +60,7 @@ export async function openDispute(
 
 export type TransitionRequest =
   | { to: 'evidence_due' }
-  | { to: 'submitted'; counteredFeeCents: number }
+  | { to: 'submitted'; counteredFeeCents: number; counteredFeeSource?: string }
   | { to: 'won' }
   | { to: 'lost' }
   | { to: 'expired' };
@@ -92,7 +93,11 @@ export async function transitionDispute(
     case 'evidence_due':
       break;
     case 'submitted': {
-      const entry = evidenceSubmittedEntry(dispute, request.counteredFeeCents);
+      const entry = evidenceSubmittedEntry(
+        dispute,
+        request.counteredFeeCents,
+        request.counteredFeeSource,
+      );
       if (entry) await insertJournalEntry(client, entry);
       break;
     }

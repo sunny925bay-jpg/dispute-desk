@@ -53,7 +53,14 @@ export function parseFeeDefaults(json: string): FeeDefaults {
 export interface StripeBalanceTransactionFees {
   currency: string;
   fee: number;
-  fee_details?: { amount: number; currency: string; description?: string | null; type?: string }[];
+  fee_details?:
+    | {
+        amount: number;
+        currency: string;
+        description?: string | null | undefined;
+        type?: string | undefined;
+      }[]
+    | undefined;
 }
 
 /**

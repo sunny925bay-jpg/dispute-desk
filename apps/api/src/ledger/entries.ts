@@ -41,13 +41,22 @@ function transfer(
 }
 
 /** Dispute opened: hold the disputed funds and expense the (never returned) received fee. */
-export function disputeOpenedEntry(d: DisputeMoney, receivedFeeCents: number): JournalEntryDraft {
+/** Appended to an entry's description so the ledger says where a fee amount came from. */
+function feeNote(label: string, source: string | undefined): string {
+  return source ? ` [${label} source: ${source}]` : '';
+}
+
+export function disputeOpenedEntry(
+  d: DisputeMoney,
+  receivedFeeCents: number,
+  receivedFeeSource?: string,
+): JournalEntryDraft {
   validateDispute(d);
   assertCents(receivedFeeCents, 'received fee', { positive: false });
   return {
     kind: 'dispute_opened',
     disputeId: d.id,
-    description: 'Dispute opened: disputed funds held, received fee expensed',
+    description: `Dispute opened: disputed funds held, received fee expensed${feeNote('received fee', receivedFeeSource)}`,
     postings: [
       ...transfer(ACCOUNT.disputedFundsHeld, ACCOUNT.merchantBalance, d.currency, d.amountCents),
       ...transfer(ACCOUNT.disputeFees, ACCOUNT.merchantBalance, d.currency, receivedFeeCents),
@@ -62,6 +71,7 @@ export function disputeOpenedEntry(d: DisputeMoney, receivedFeeCents: number): J
 export function evidenceSubmittedEntry(
   d: DisputeMoney,
   counteredFeeCents: number,
+  counteredFeeSource?: string,
 ): JournalEntryDraft | null {
   validateDispute(d);
   assertCents(counteredFeeCents, 'countered fee', { positive: false });
@@ -69,7 +79,7 @@ export function evidenceSubmittedEntry(
   return {
     kind: 'evidence_submitted',
     disputeId: d.id,
-    description: 'Evidence submitted: countered fee expensed',
+    description: `Evidence submitted: countered fee expensed${feeNote('countered fee', counteredFeeSource)}`,
     postings: transfer(ACCOUNT.disputeFees, ACCOUNT.merchantBalance, d.currency, counteredFeeCents),
   };
 }
