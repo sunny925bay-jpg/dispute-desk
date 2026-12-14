@@ -30,7 +30,7 @@ apps/api/src/
 | ----------------- | ----------------------------------------------------------- | --------------------------------------------------------- |
 | `disputes`        | One row per Stripe dispute (the case)                       | `status`, `reason`, `evidence_due_by` only; never deleted |
 | `dispute_events`  | Append-only audit log: creation, every status change, notes | Insert only                                               |
-| `ledger_accounts` | Chart of accounts (4 seeded rows)                           | Immutable                                                 |
+| `ledger_accounts` | Chart of accounts (4 seeded rows)                           | Existing rows immutable; new accounts may be added        |
 | `journal_entries` | One business event in the ledger                            | Insert only                                               |
 | `postings`        | Signed debit/credit lines of an entry                       | Insert only, and only in the entry's own transaction      |
 | `trial_balance`   | View: debits, credits and net per account and currency      | n/a                                                       |
@@ -40,12 +40,13 @@ apps/api/src/
 Column choices:
 
 - **Money** is `bigint` minor units plus `char(3)` ISO 4217 currency, checked with
-  `^[A-Z]{3}$`. Never `numeric` or floating point. In TypeScript, int8 is parsed to `number`
+  `^[A-Z]{3}$`. Amounts are also bounded by `CHECK (abs(amount_cents) <= 2^53 - 1)` so every
+  stored value can be read exactly by JavaScript. Never `numeric` or floating point. In TypeScript, int8 is parsed to `number`
   only if `Number.isSafeInteger`; otherwise parsing throws rather than rounding
   (`src/db/pg.ts`). Summing bigints in SQL yields `numeric`, so totals cannot overflow silently.
 - **Ids** are `bigint GENERATED ALWAYS AS IDENTITY`: compact, ordered, and cannot be supplied
   by callers. Stripe ids are stored separately; `stripe_dispute_id` is `UNIQUE`.
-- **`version`** (optimistic concurrency) is set by a trigger to `OLD.version + 1` on every
+- **`version`** (`bigint`, optimistic concurrency) is set by a trigger to `OLD.version + 1` on every
   update, whatever the caller writes. Callers compare-and-set with `WHERE version = $expected`
   and treat 0 rows as a conflict (HTTP 409 in phase 4).
 - **`evidence_due_by`** is nullable: a case without a Stripe deadline is never auto-expired.
@@ -56,14 +57,15 @@ Column choices:
 
 The schema raises custom SQLSTATEs so the API can map them precisely:
 
-| SQLSTATE | Meaning                                      |
-| -------- | -------------------------------------------- |
-| `DD001`  | Illegal state transition                     |
-| `DD002`  | Unbalanced or malformed journal entry        |
-| `DD003`  | Attempt to modify immutable data             |
-| `DD004`  | Ledger inconsistent with the dispute's state |
-| `DD005`  | No actor set for an audited change           |
-| `23505`  | Duplicate (for example, a second write-off)  |
+| SQLSTATE | Meaning                                                             |
+| -------- | ------------------------------------------------------------------- |
+| `DD001`  | Illegal state transition                                            |
+| `DD002`  | Unbalanced or malformed journal entry                               |
+| `DD003`  | Attempt to modify immutable data                                    |
+| `DD004`  | Ledger inconsistent with the dispute's state                        |
+| `DD005`  | No actor set for an audited change                                  |
+| `23505`  | Duplicate (for example, a second write-off)                         |
+| `23514`  | CHECK violation (zero amount, bad currency, amount beyond 2^53 - 1) |
 
 ## State machine
 
@@ -92,11 +94,13 @@ Enforced in the database:
 
 ### Audit trail
 
-Every insert and status change writes a `dispute_events` row **from a trigger**, so it cannot
-be forgotten. The actor comes from transaction-local settings (`dispute_desk.actor_type`,
+Every insert, status change and change to `reason` or `evidence_due_by` (the deadline decides
+sweeper expiry) writes a `dispute_events` row **from a trigger**, so it cannot be forgotten. The actor comes from transaction-local settings (`dispute_desk.actor_type`,
 `dispute_desk.actor_id`, optional `dispute_desk.cause`). A status change with no actor fails
-with `DD005`. `created` and `status_changed` events cannot be inserted directly (only from
-inside the trigger), so the log cannot be forged; notes can be inserted by the application.
+with `DD005`. `created`, `status_changed` and `details_changed` events cannot be inserted directly (only
+from inside the trigger), so the log cannot be forged. Notes can be inserted by the
+application, but their actor columns are overwritten from the transaction's actor, so a note
+cannot claim to come from someone else.
 
 ## Ledger design
 
@@ -127,31 +131,44 @@ always parameters; `src/ledger/entries.ts` contains no fee amounts.
 
 ### Invariants and where they are enforced
 
-| Invariant                                                                             | Mechanism                                                                               |
-| ------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
-| Each entry has ≥ 2 postings, and each currency sums to 0                              | `DEFERRABLE INITIALLY DEFERRED` constraint triggers on `postings` and `journal_entries` |
-| Postings can't be added to an entry after the transaction that created it             | `postings` `BEFORE INSERT`: entry's `created_xid` must be the current transaction       |
-| Postings, entries, accounts and audit events are never updated or deleted             | `BEFORE UPDATE OR DELETE` row triggers and `BEFORE TRUNCATE` statement triggers         |
-| A reversal is the exact negation of its original, at most once, never of a reversal   | Deferred check, plus `UNIQUE (reversal_of)`                                             |
-| Each lifecycle entry exists at most once per dispute                                  | Partial unique index on `(dispute_id, kind)`                                            |
-| A dispute is settled once: won **or** written off                                     | Partial unique index on `dispute_id` for the two settlement kinds                       |
-| Ledger agrees with state (required/forbidden entries per status)                      | Deferred `assert_dispute_ledger_consistent()` on disputes and entries                   |
-| Held funds = amount while open, 0 once settled                                        | Same deferred check                                                                     |
-| Fees only debited by open/submit, only credited by win; won ⇒ countered fee nets to 0 | Same deferred check                                                                     |
-| All of a dispute's postings are in the dispute's currency                             | Same deferred check                                                                     |
+| Invariant                                                                                                               | Mechanism                                                                               |
+| ----------------------------------------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------- |
+| Each entry has ≥ 2 postings, and each currency sums to 0                                                                | `DEFERRABLE INITIALLY DEFERRED` constraint triggers on `postings` and `journal_entries` |
+| Postings can't be added to an entry after the transaction that created it                                               | `postings` `BEFORE INSERT`: entry's `created_xid` must be the current transaction       |
+| Postings, entries, accounts and audit events are never updated or deleted                                               | `BEFORE UPDATE OR DELETE` row triggers and `BEFORE TRUNCATE` statement triggers         |
+| A reversal is the exact negation of an **adjustment**, at most once; lifecycle entries and reversals are never reversed | Deferred check, plus `UNIQUE (reversal_of)`                                             |
+| Each lifecycle entry has a fixed shape (accounts, directions, exact held/loss amounts)                                  | Same deferred dispute check                                                             |
+| No write skew between an entry insert and a status change                                                               | Inserting a dispute's entry locks the dispute row (`FOR NO KEY UPDATE`)                 |
+| Each lifecycle entry exists at most once per dispute                                                                    | Partial unique index on `(dispute_id, kind)`                                            |
+| A dispute is settled once: won **or** written off                                                                       | Partial unique index on `dispute_id` for the two settlement kinds                       |
+| Ledger agrees with state (required/forbidden entries per status)                                                        | Deferred `assert_dispute_ledger_consistent()` on disputes, entries **and postings**     |
+| Held funds = amount while open, 0 once settled                                                                          | Same deferred check                                                                     |
+| Fees only debited by open/submit, only credited by win; won ⇒ countered fee nets to 0                                   | Same deferred check                                                                     |
+| All of a dispute's postings are in the dispute's currency                                                               | Same deferred check                                                                     |
 
 Because every entry balances per currency, the trial balance (`trial_balance` view) nets to
 zero per currency by construction. The tests check that directly.
 
 **Why deferred:** an entry's postings are inserted one statement at a time, so mid-transaction
 the entry is legitimately incomplete. Deferring the checks to `COMMIT` validates the finished
-entry. `SET CONSTRAINTS ... IMMEDIATE` can only make the checks run earlier, never skip them.
-A superuser can still disable triggers; production should run the app as a non-owner role
-(phase 6).
+entry. `SET CONSTRAINTS ... IMMEDIATE` only makes the checks run earlier: every inserted row
+that could change the answer (dispute, entry **or posting**) queues its own check, so rows
+added after an immediate check are checked again. (The phase 1 review found that postings did
+not originally re-check dispute consistency; fixed and tested, see ADR-008.)
+
+**Concurrency:** under READ COMMITTED, a deferred check reads a snapshot that does not include
+another transaction's uncommitted rows. Inserting a dispute's entry therefore locks the dispute
+row, so a concurrent status change waits and then re-checks against the committed entry.
+
+**Who can bypass this:** a superuser **or the table owner** can disable triggers
+(`ALTER TABLE ... DISABLE TRIGGER`); `session_replication_role` needs superuser. Production
+should run the app as a role that neither owns the tables nor is a superuser (phase 6). Local
+dev, tests and CI use the owner role.
 
 **Corrections:** postings are never edited. A correction is a `reversal` entry that exactly
-negates the original, plus a new entry if needed. Lifecycle entries cannot be reversed while the
-dispute's consistency rules hold, which is intended: a dispute's money follows its state.
+negates an earlier **adjustment**, plus a new entry if needed. Dispute lifecycle entries can
+never be reversed (the database rejects it): a dispute's money follows its state, and
+reversing, say, `evidence_submitted` would let a win return the received fee.
 
 ### Expired vs. a late Stripe `lost` (ADR-003)
 
@@ -193,10 +210,13 @@ _Phase 3–4._
   gets its own clone and real, separate connections.
 - **Database-first tests** write raw SQL that bypasses the TypeScript layer, to prove the
   database itself rejects bad writes.
-- **Property tests** (fast-check): pure builders over random legal histories, and a
-  real-Postgres property that interleaves random (legal, illegal and repeated) transition
-  requests across several disputes, checking each dispute against an independent reference model
+- **Property tests** (fast-check): pure builders over random legal histories; a real-Postgres
+  property that applies random (legal, illegal and repeated) transition requests across several
+  disputes in random sequential orderings; and a variant that fires them **concurrently** on
+  real connections. Each dispute is checked against an independent reference model
   (`test/support/model.ts`).
+- **Attack tests** (`dispute-ledger-attacks.test.ts`): one per hole found by the phase 1
+  independent review. Each was confirmed to fail against the original migrations.
 - **Mutation checks** (manual, phase 1): each trigger was broken on purpose to confirm a test
   fails. This was done by hand and is not part of CI.
 
@@ -213,3 +233,4 @@ Full reasoning is in [DECISIONS.md](./DECISIONS.md).
 | Raw SQL, no ORM                | Invariants live in SQL; queries are explicit                                                                | ADR-005 |
 | Deferred constraint triggers   | Balance and state/ledger consistency checked at COMMIT                                                      | ADR-006 |
 | Signed posting amounts         | One signed `bigint` column instead of debit/credit columns                                                  | ADR-007 |
+| Phase 1 review hardening       | Four consistency holes closed; pre-release migrations edited in place                                       | ADR-008 |

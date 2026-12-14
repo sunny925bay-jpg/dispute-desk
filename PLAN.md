@@ -20,16 +20,18 @@ npm run format:check && npm run lint && npm run typecheck && npm test && npm run
 
 ## Phase 1: schema, ledger, state machine in the database ✅
 
-| #   | Criterion                                                                    | Command / test                                                                 | Status |
-| --- | ---------------------------------------------------------------------------- | ------------------------------------------------------------------------------ | ------ |
-| 1.1 | Migrations apply, roll back fully and re-apply                               | `test/integration/migrations.test.ts`                                          | ✅     |
-| 1.2 | Per-file throwaway database cloned from migrated template; isolated          | `test/integration/harness-{a,b}.test.ts`                                       | ✅     |
-| 1.3 | Unbalanced entry rejected **at COMMIT** (deferred), incl. per-currency       | `test/integration/ledger-balance.test.ts`                                      | ✅     |
-| 1.4 | Posting/entry/account/audit UPDATE, DELETE, TRUNCATE rejected                | `test/integration/ledger-immutability.test.ts`                                 | ✅     |
-| 1.5 | All 30 distinct status pairs: 6 legal commit, 24 illegal rejected by the DB  | `test/integration/dispute-state-machine.test.ts`                               | ✅     |
-| 1.6 | Ledger must agree with dispute state at commit; write-off at most once       | `test/integration/dispute-ledger-consistency.test.ts`                          | ✅     |
-| 1.7 | Property: random legal/illegal interleavings keep trial balance 0, fees ≤ 1× | `test/integration/ledger-property.test.ts`, `test/unit/ledger-entries.test.ts` | ✅     |
-| 1.8 | Every trigger mutation is caught by a test (manual mutation run)             | recorded in `docs/walkthroughs/phase-1.md`                                     | ✅     |
+| #    | Criterion                                                                            | Command / test                                                                 | Status |
+| ---- | ------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------ | ------ |
+| 1.1  | Migrations apply, roll back fully and re-apply                                       | `test/integration/migrations.test.ts`                                          | ✅     |
+| 1.2  | Per-file throwaway database cloned from migrated template; isolated                  | `test/integration/harness-{a,b}.test.ts`                                       | ✅     |
+| 1.3  | Unbalanced entry rejected **at COMMIT** (deferred), incl. per-currency               | `test/integration/ledger-balance.test.ts`                                      | ✅     |
+| 1.4  | Posting/entry/account/audit UPDATE, DELETE, TRUNCATE rejected                        | `test/integration/ledger-immutability.test.ts`                                 | ✅     |
+| 1.5  | All 30 distinct status pairs: 6 legal commit, 24 illegal rejected by the DB          | `test/integration/dispute-state-machine.test.ts`                               | ✅     |
+| 1.6  | Ledger must agree with dispute state at commit; write-off at most once               | `test/integration/dispute-ledger-consistency.test.ts`                          | ✅     |
+| 1.7  | Property: random legal/illegal interleavings keep trial balance 0, fees ≤ 1×         | `test/integration/ledger-property.test.ts`, `test/unit/ledger-entries.test.ts` | ✅     |
+| 1.8  | Every trigger mutation is caught by a test (manual mutation run)                     | recorded in `docs/walkthroughs/phase-1.md`                                     | ✅     |
+| 1.9  | Every phase 1 review finding has a test that failed on the old schema and passes now | `test/integration/dispute-ledger-attacks.test.ts`                              | ✅     |
+| 1.10 | Property holds under real concurrency (parallel transactions on the same disputes)   | `test/integration/ledger-property.test.ts`                                     | ✅     |
 
 ## Phase 2: domain layer ⏳
 

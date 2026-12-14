@@ -145,3 +145,47 @@ debit, negative a credit. The `trial_balance` view presents debit and credit col
 
 **Consequences.** Balance checks are `sum() = 0` with no case analysis. The convention must be
 stated wherever amounts are shown; it is in the migration header and in ARCHITECTURE.md.
+
+---
+
+## ADR-008: Phase 1 review hardening; migrations are edited in place until first deploy
+
+**Status:** accepted (phase 1, after independent review)
+
+**Context.** An independent review of phase 1 found that raw SQL could still commit a ledger
+that disagreed with a dispute's state:
+
+1. `SET CONSTRAINTS ALL IMMEDIATE` ran the queued consistency checks early; postings appended
+   afterwards only re-ran the balance check.
+2. A `reversal` of a lifecycle entry (e.g. `evidence_submitted`) was accepted, so a later win
+   could return more than the countered fee.
+3. Write skew: an entry insert took only the FK's `FOR KEY SHARE` lock, which does not conflict
+   with a status `UPDATE`, so two concurrent transactions could each pass their check.
+4. Lifecycle entries' shape was not pinned (e.g. `dispute_opened` could post to `dispute_losses`).
+
+Also: amounts above 2^53 − 1 were storable but unreadable by the app; deadline/reason changes
+were not audited; notes took the caller's claimed actor; several doc claims were too strong.
+
+**Decision.**
+
+- Postings fire the deferred consistency check too.
+- Only `adjustment` entries can be reversed.
+- Inserting a dispute's entry locks the dispute row (`FOR NO KEY UPDATE`).
+- `assert_dispute_ledger_consistent` pins every lifecycle entry's accounts, directions and
+  exact held/loss amounts.
+- `CHECK` bounds on amounts.
+- A `details_changed` audit event, with the actor required.
+- Note actors are forced from the transaction's actor.
+- `version` becomes `bigint`.
+
+Each finding has a test in `dispute-ledger-attacks.test.ts`. 14 of those tests were run against
+the original migrations and failed, confirming they catch the holes. A concurrent variant of the
+property test was added because the original only applied transactions one after another.
+
+**Migrations edited in place.** These migrations have never run outside a developer machine or
+a throwaway test database. Until the first real deployment (phase 6), fixing them in place keeps
+the schema readable. **From the first deployment on, migrations are append-only.**
+
+**Tests changed.** None of the existing tests were weakened or removed. One test name was
+reworded ("any interleaving" became "any sequential ordering"), because it never ran
+transactions concurrently.
