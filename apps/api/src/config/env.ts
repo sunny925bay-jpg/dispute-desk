@@ -26,10 +26,17 @@ const EnvSchema = z.object({
   WORKER_POLL_MS: z.coerce.number().int().min(50).max(60_000).default(1_000),
   OUTBOX_MAX_ATTEMPTS: z.coerce.number().int().min(1).max(50).default(8),
   RUN_MIGRATIONS: boolish.default(false),
+  SWEEPER_ENABLED: boolish.default(true),
+  SWEEPER_INTERVAL_MS: z.coerce.number().int().min(1_000).max(3_600_000).default(60_000),
+  // Session cookie. Secure defaults to true in production. SameSite=None (only needed if the web
+  // app is served from another site without a proxy) requires Secure.
+  COOKIE_SECURE: boolish.optional(),
+  COOKIE_SAMESITE: z.enum(['Lax', 'Strict', 'None']).default('Lax'),
 });
 
-export type Env = Omit<z.infer<typeof EnvSchema>, 'DISPUTE_FEE_DEFAULTS'> & {
+export type Env = Omit<z.infer<typeof EnvSchema>, 'DISPUTE_FEE_DEFAULTS' | 'COOKIE_SECURE'> & {
   DISPUTE_FEE_DEFAULTS: FeeDefaults;
+  COOKIE_SECURE: boolean;
 };
 
 export function loadEnv(source: Record<string, string | undefined> = process.env): Env {
@@ -52,5 +59,11 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
   } catch (err) {
     throw new Error(`Invalid environment configuration:\n  - ${(err as Error).message}`);
   }
-  return { ...env, DISPUTE_FEE_DEFAULTS: fees };
+  const cookieSecure = env.COOKIE_SECURE ?? env.NODE_ENV === 'production';
+  if (env.COOKIE_SAMESITE === 'None' && !cookieSecure) {
+    throw new Error(
+      'Invalid environment configuration:\n  - COOKIE_SAMESITE=None requires COOKIE_SECURE=true',
+    );
+  }
+  return { ...env, DISPUTE_FEE_DEFAULTS: fees, COOKIE_SECURE: cookieSecure };
 }

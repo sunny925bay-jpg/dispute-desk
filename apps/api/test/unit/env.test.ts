@@ -21,7 +21,21 @@ describe('loadEnv', () => {
       WORKER_POLL_MS: 1000,
       OUTBOX_MAX_ATTEMPTS: 8,
       RUN_MIGRATIONS: false,
+      SWEEPER_ENABLED: true,
+      SWEEPER_INTERVAL_MS: 60_000,
+      COOKIE_SECURE: false,
+      COOKIE_SAMESITE: 'Lax',
     });
+  });
+
+  it('defaults the cookie to Secure in production and refuses SameSite=None without Secure', () => {
+    expect(loadEnv({ ...REQUIRED, NODE_ENV: 'production' }).COOKIE_SECURE).toBe(true);
+    expect(() => loadEnv({ ...REQUIRED, COOKIE_SAMESITE: 'None', COOKIE_SECURE: 'false' })).toThrow(
+      /requires COOKIE_SECURE/,
+    );
+    expect(
+      loadEnv({ ...REQUIRED, COOKIE_SAMESITE: 'None', COOKIE_SECURE: 'true' }).COOKIE_SAMESITE,
+    ).toBe('None');
   });
 
   it('coerces PORT from a string', () => {

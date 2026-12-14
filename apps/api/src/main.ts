@@ -3,49 +3,79 @@ import { loadEnv } from './config/env.js';
 import { migrate } from './db/migrate.js';
 import { createPool } from './db/pg.js';
 import { runWorker } from './outbox/worker.js';
+import { runSweeper } from './sweeper/sweeper.js';
 import { isPermanentError, stripeEventHandler } from './webhooks/handler.js';
 
 /**
- * Process entry point: HTTP API + outbox worker in one process (fits a single free-tier
- * service). Either part can be disabled with WORKER_ENABLED=false.
+ * Process entry point: HTTP API + outbox worker + deadline sweeper in one process (fits a single
+ * free-tier service). The worker and sweeper can each be disabled, and are safe to run in
+ * several processes at once.
  */
 async function main(): Promise<void> {
   const env = loadEnv();
   if (env.RUN_MIGRATIONS) await migrate({ databaseUrl: env.DATABASE_URL });
   const pool = createPool(env.DATABASE_URL, env.DATABASE_POOL_MAX);
+
+  let shuttingDown = false;
   const app = await buildApp({
     pool,
     webhookSecret: env.STRIPE_WEBHOOK_SECRET,
-    logger: { level: env.LOG_LEVEL },
+    feeDefaults: env.DISPUTE_FEE_DEFAULTS,
+    cookie: { secure: env.COOKIE_SECURE, sameSite: env.COOKIE_SAMESITE },
+    isShuttingDown: () => shuttingDown,
+    logger: {
+      level: env.LOG_LEVEL,
+      redact: [
+        'req.headers.cookie',
+        'req.headers.authorization',
+        'req.headers["x-csrf-token"]',
+        'req.headers["stripe-signature"]',
+      ],
+    },
   });
 
   const stop = new AbortController();
   const workerLog = app.log.child({ component: 'outbox-worker' });
-  const worker = env.WORKER_ENABLED
-    ? runWorker({
-        pool,
-        handler: stripeEventHandler({ feeDefaults: env.DISPUTE_FEE_DEFAULTS, log: workerLog }),
-        isPermanent: isPermanentError,
-        maxAttempts: env.OUTBOX_MAX_ATTEMPTS,
-        log: workerLog,
-        signal: stop.signal,
-        pollMs: env.WORKER_POLL_MS,
-      })
-    : Promise.resolve();
+  const sweeperLog = app.log.child({ component: 'sweeper' });
+  const background = Promise.all([
+    env.WORKER_ENABLED
+      ? runWorker({
+          pool,
+          handler: stripeEventHandler({ feeDefaults: env.DISPUTE_FEE_DEFAULTS, log: workerLog }),
+          isPermanent: isPermanentError,
+          maxAttempts: env.OUTBOX_MAX_ATTEMPTS,
+          log: workerLog,
+          signal: stop.signal,
+          pollMs: env.WORKER_POLL_MS,
+        })
+      : undefined,
+    env.SWEEPER_ENABLED
+      ? runSweeper({
+          pool,
+          log: sweeperLog,
+          signal: stop.signal,
+          intervalMs: env.SWEEPER_INTERVAL_MS,
+        })
+      : undefined,
+  ]);
 
-  let shuttingDown = false;
   const shutdown = async (signal: string): Promise<void> => {
     if (shuttingDown) return;
-    shuttingDown = true;
+    shuttingDown = true; // /readyz now answers 503 so a load balancer drains us
     app.log.info({ signal }, 'shutting down');
-    stop.abort(); // worker finishes its current row, then exits
-    await app.close(); // stop accepting connections, drain in-flight requests
-    await worker;
+    stop.abort(); // background loops finish their current item, then exit
+    await app.close(); // stop accepting connections; wait for in-flight requests
+    await background;
     await pool.end();
     app.log.info('shutdown complete');
   };
   for (const sig of ['SIGTERM', 'SIGINT'] as const) {
     process.once(sig, () => {
+      const force = setTimeout(() => {
+        app.log.error('shutdown timed out after 25s; exiting');
+        process.exit(1);
+      }, 25_000);
+      force.unref();
       shutdown(sig).then(
         () => process.exit(0),
         (err: unknown) => {
