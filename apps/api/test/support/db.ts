@@ -46,7 +46,8 @@ export function useTestDatabase(): TestDatabase {
     } finally {
       await admin.end();
     }
-    pool = createPool(url);
+    // Dropping the database WITH (FORCE) kills idle connections; that is expected here.
+    pool = createPool(url, 10, () => undefined);
   });
 
   afterAll(async () => {

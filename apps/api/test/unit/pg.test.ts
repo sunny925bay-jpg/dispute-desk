@@ -18,3 +18,15 @@ describe('parseSafeInt8', () => {
     },
   );
 });
+
+describe('createPool', () => {
+  it('handles idle-connection errors instead of crashing the process', async () => {
+    const { createPool } = await import('../../src/db/pg.js');
+    const seen: string[] = [];
+    const pool = createPool('postgres://unused@localhost/none', 1, (err) => seen.push(err.message));
+    expect(pool.listenerCount('error')).toBe(1);
+    pool.emit('error', new Error('terminating connection due to administrator command'));
+    expect(seen).toEqual(['terminating connection due to administrator command']);
+    await pool.end();
+  });
+});

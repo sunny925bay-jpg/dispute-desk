@@ -19,8 +19,21 @@ pg.types.setTypeParser(pg.types.builtins.INT8, parseSafeInt8);
  * The only way the app (and tests) should create a pool: importing this module is what
  * registers the safe int8 parser above, so going through here guarantees it is in place.
  */
-export function createPool(connectionString: string, max = 10): pg.Pool {
-  return new pg.Pool({ connectionString, max });
+export function createPool(
+  connectionString: string,
+  max = 10,
+  onIdleError: (err: Error) => void = (err) => {
+    console.error(
+      JSON.stringify({ level: 'error', msg: 'idle database connection error', err: err.message }),
+    );
+  },
+): pg.Pool {
+  const pool = new pg.Pool({ connectionString, max });
+  // An idle pooled connection can die (database restart, failover, network blip). pg emits that
+  // on the pool; with no listener, Node treats it as an uncaught error and the process crashes.
+  // The pool discards the dead connection by itself, so logging is all that is needed.
+  pool.on('error', onIdleError);
+  return pool;
 }
 
 /** A dedicated, unpooled connection (also guaranteed to use the safe int8 parser). */
