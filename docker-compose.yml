@@ -1,6 +1,7 @@
 # Local development stack.
-#   docker compose up -d postgres              -> database only
-#   docker compose --profile stripe up -d      -> also forward Stripe test-mode webhooks
+#   docker compose up -d postgres                -> database only (run api/web with npm)
+#   docker compose --profile app up -d --build   -> postgres + api + web containers
+#   docker compose --profile stripe up -d        -> also forward Stripe TEST-mode webhooks
 name: dispute-desk
 
 services:
@@ -20,14 +21,54 @@ services:
       timeout: 3s
       retries: 30
 
-  # Forwards Stripe TEST-MODE webhooks to the API running on the host.
-  # Needs STRIPE_API_KEY (an sk_test_... key) in your local .env. Never commit it.
+  api:
+    profiles: ['app']
+    image: dispute-desk-api:${IMAGE_TAG:-local}
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+      args:
+        NODE_IMAGE: ${NODE_IMAGE:-node:22-bookworm-slim}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://${POSTGRES_USER:-dispute}:${POSTGRES_PASSWORD:-dispute}@postgres:5432/${POSTGRES_DB:-dispute_desk}
+      RUN_MIGRATIONS: 'true'
+      LOG_LEVEL: ${LOG_LEVEL:-info}
+      STRIPE_WEBHOOK_SECRET: ${STRIPE_WEBHOOK_SECRET:-whsec_replace_me}
+      DISPUTE_FEE_DEFAULTS: ${DISPUTE_FEE_DEFAULTS:-{"USD":{"received":1500,"countered":1500}}}
+      COOKIE_SECURE: 'false' # plain http on localhost
+      TRUST_PROXY_HOPS: '1' # behind the web container's nginx
+      SHUTDOWN_DRAIN_MS: '0'
+    ports:
+      - '${PORT:-3000}:3000'
+    stop_grace_period: 30s
+
+  web:
+    profiles: ['app']
+    image: dispute-desk-web:${IMAGE_TAG:-local}
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+      args:
+        NODE_IMAGE: ${NODE_IMAGE:-node:22-bookworm-slim}
+        NGINX_IMAGE: ${NGINX_IMAGE:-nginxinc/nginx-unprivileged:1.27-alpine}
+    depends_on:
+      - api
+    environment:
+      API_UPSTREAM: http://api:3000
+    ports:
+      - '${WEB_PORT:-8080}:8080'
+
+  # Forwards Stripe TEST-MODE webhooks to the API. Needs STRIPE_API_KEY (sk_test_...) in your
+  # local .env. Never commit it. Copy the whsec_... it prints into STRIPE_WEBHOOK_SECRET.
   stripe-cli:
     image: stripe/stripe-cli:latest
     profiles: ['stripe']
     command: >-
       listen
-      --forward-to http://host.docker.internal:${PORT:-3000}/webhooks/stripe
+      --forward-to ${STRIPE_FORWARD_TO:-http://host.docker.internal:3000/webhooks/stripe}
       --events charge.dispute.created,charge.dispute.updated,charge.dispute.closed,charge.dispute.funds_withdrawn,charge.dispute.funds_reinstated
     environment:
       STRIPE_API_KEY: ${STRIPE_API_KEY:-}
