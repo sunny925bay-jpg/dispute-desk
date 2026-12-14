@@ -9,6 +9,7 @@ describe('parseAmountToCents (no floats)', () => {
     ['12', 'USD', 1200],
     ['12.5', 'USD', 1250],
     ['1,234.50', 'USD', 123_450],
+    ['12,345,678', 'USD', 1_234_567_800],
     ['  7.01 ', 'USD', 701],
     ['0.01', 'USD', 1],
     ['500', 'JPY', 500],
@@ -28,6 +29,13 @@ describe('parseAmountToCents (no floats)', () => {
     ['1e3', 'USD'],
     ['5.5', 'JPY'],
     ['99999999999999999', 'USD'],
+    // European decimal commas are rejected, never read as thousands (review finding 5.1):
+    ['1,50', 'EUR'],
+    ['2,0', 'EUR'],
+    ['1,2,3', 'USD'],
+    ['12,34', 'USD'],
+    ['1,23,456', 'USD'],
+    [',100', 'USD'],
   ])('rejects %j in %s', (input, currency) => {
     expect(parseAmountToCents(input, currency)).toBeNull();
   });
