@@ -483,3 +483,34 @@ signed token cannot, without a denylist. One database lookup per request is negl
 - The shutdown test was strengthened (finding 5).
 
 Nothing was weakened. The tests for findings 1 and 2 were run against the old code and failed.
+
+---
+
+## ADR-018: Frontend plumbing decisions
+
+**Status:** accepted (phase 5)
+
+- **One money implementation.** The web app imports `apps/api/src/money.ts`, which has no
+  dependencies, instead of keeping a second copy. Both apps therefore read and format amounts
+  with the same explicit minor-unit table (ADR-010). This shared-file import is the only
+  coupling between the apps; a `packages/money` workspace would be the next step if more code
+  needed sharing.
+- **Tests without a DOM library.** Pure logic (deadline urgency, amount parsing, the API
+  client's error and wake handling) is unit-tested in Node. Components are exercised in a real
+  browser by Playwright. Adding jsdom and Testing Library would have meant more dependencies
+  for less realistic coverage.
+- **Playwright.** `@playwright/test` is pinned to 1.63.0 to match the Chromium build available
+  here. A root `overrides` forces `playwright-core` 1.63.0, because `@axe-core/playwright`'s
+  open peer range had pulled in 1.66 with incompatible types. CI installs the matching browser
+  with `npx playwright install --with-deps chromium`.
+- **E2E runs the real stack.**
+  - The real API runs against a throwaway `*_e2e` database. The reset script refuses any
+    database whose name lacks "e2e".
+  - The worker and sweeper are running.
+  - A production web build is served by `vite preview` with the `/api` proxy.
+  - Data is seeded through signed webhooks and the API, never by writing tables.
+
+**Tests changed.** In `flows.spec.ts`, the status filter uses `click()` followed by
+`expect(...).toBeChecked()` instead of `check()`. The checkbox is controlled by the URL, and
+React Router v8 applies the navigation asynchronously; `check()` insists the state changes on
+the click itself. The assertion that the filter applies is unchanged.

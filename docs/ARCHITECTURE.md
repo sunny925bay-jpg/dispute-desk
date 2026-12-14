@@ -315,19 +315,19 @@ sequenceDiagram
 All under `/api` and all require a session. Every write also needs `X-CSRF-Token`. Request
 bodies and queries are validated with strict Zod schemas: unknown fields are rejected.
 
-| Method & path                                    | Purpose                                                                                |
-| ------------------------------------------------ | -------------------------------------------------------------------------------------- |
-| `POST /api/auth/login`                           | Username + password → httpOnly session cookie, and `csrfToken` in the body             |
-| `POST /api/auth/logout`                          | Ends the session server-side                                                           |
-| `GET /api/auth/session`                          | Current user and `csrfToken` (for page reloads)                                        |
-| `GET /api/disputes?status=a,b&q=&limit=&cursor=` | List, newest first, keyset pagination on `id`                                          |
-| `GET /api/disputes/:id`                          | Case + timeline + ledger entries with postings + refunded/refundable + allowed actions |
-| `POST /api/disputes/:id/notes`                   | Internal note (does not change the case, so no version check)                          |
-| `POST /api/disputes/:id/submit-evidence`         | `{expectedVersion}` → `evidence_due -> submitted` + countered fee                      |
-| `POST /api/disputes/:id/refunds`                 | `{expectedVersion, amountCents, note}` → partial refund (ADR-015)                      |
-| `GET /api/ledger/trial-balance`                  | Per account and currency, totals per currency, `balanced`                              |
-| `GET /api/admin/dead-letters`                    | Dead-lettered outbox rows with their errors                                            |
-| `GET /healthz`, `GET /readyz`                    | Liveness (no DB) and readiness (DB reachable, migrations applied, not draining)        |
+| Method & path                                    | Purpose                                                                                     |
+| ------------------------------------------------ | ------------------------------------------------------------------------------------------- |
+| `POST /api/auth/login`                           | Username + password → httpOnly session cookie, and `csrfToken` in the body                  |
+| `POST /api/auth/logout`                          | Ends the session server-side                                                                |
+| `GET /api/auth/session`                          | Current user and `csrfToken` (for page reloads)                                             |
+| `GET /api/disputes?status=a,b&q=&limit=&cursor=` | List, newest first, keyset pagination on `id`; a corrupted cursor is a 400 `invalid_cursor` |
+| `GET /api/disputes/:id`                          | Case + timeline + ledger entries with postings + refunded/refundable + allowed actions      |
+| `POST /api/disputes/:id/notes`                   | Internal note (does not change the case, so no version check)                               |
+| `POST /api/disputes/:id/submit-evidence`         | `{expectedVersion}` → `evidence_due -> submitted` + countered fee                           |
+| `POST /api/disputes/:id/refunds`                 | `{expectedVersion, amountCents, note}` → partial refund (ADR-015)                           |
+| `GET /api/ledger/trial-balance`                  | Per account and currency, totals per currency, `balanced`                                   |
+| `GET /api/admin/dead-letters`                    | Dead-lettered outbox rows with their errors                                                 |
+| `GET /healthz`, `GET /readyz`                    | Liveness (no DB) and readiness (DB reachable, migrations applied, not draining)             |
 
 **Error shape** (everywhere, including 404 and 500):
 `{"error": {"code", "message", "requestId", "details?"}}`.
@@ -394,6 +394,38 @@ Properties:
   the sweeper skips it. A late Stripe `lost` after expiry is a no-op.
 - **Stripe `under_review` versus the sweeper.** If Stripe says evidence was submitted and the
   sweeper got there first, the event becomes a conflict for a human (ADR-010).
+
+## Web app (phase 5)
+
+React + Vite + TypeScript, with React Router, TanStack Query and plain CSS modules (no UI kit).
+
+| Route           | Page                                                                                                                                                                                                                                |
+| --------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/login`        | Sign-in form; errors are announced (`role="alert"`) and receive focus                                                                                                                                                               |
+| `/disputes`     | Status checkboxes (in a `fieldset`), a labelled search, a table that becomes labelled cards on mobile, a live deadline countdown with urgency (text + icon + colour), previous/next pagination, and loading, empty and error states |
+| `/disputes/:id` | Summary, status badge, deadline, actions (mark submitted, partial refund, note) that are disabled with an explanation when not allowed, the timeline, and ledger entries as debit/credit tables                                     |
+| `/ledger`       | A prominent balanced/not-balanced verdict with the net per currency, then the trial balance per currency with a totals row                                                                                                          |
+
+- **Same origin.** The browser only ever talks to its own origin. `/api` is proxied to the API
+  by Vite in dev and preview, and by the host's rewrite in production. So the session cookie
+  stays `SameSite=Lax`, and there is no CORS (ADR-016).
+- **Money** is formatted by the _same module_ as the API (`apps/api/src/money.ts`, imported by
+  `src/lib/money.ts`). Typed amounts are parsed to minor units with string arithmetic
+  (`src/lib/amount.ts`). There is no float anywhere: `"0.29"` becomes 29, not 28.
+- **Waking up the server.** A network failure, or a 502/503/504 from the host while a free
+  instance boots, raises `ServerWakingError`. Queries retry it with backoff for about 90 s,
+  while a banner (`role="status"`) says "Waking up the server…". 4xx errors are never
+  retried.
+- **Optimistic concurrency in the UI.** Every action sends the case version it was rendered
+  from. A 409 shows "changed by someone else (or by Stripe)", and the page refetches, so the
+  agent sees the latest state before trying again.
+- **Accessibility.**
+  - Semantic landmarks, a skip link, one `h1` per page, and real `table`/`th scope` markup.
+  - Every control is labelled.
+  - A 3 px focus ring on every focusable element.
+  - Colour pairs chosen for AA contrast; status is always text, never colour alone.
+  - `prefers-reduced-motion` is respected.
+  - Responsive down to phone width.
 
 ## Concurrency model
 
