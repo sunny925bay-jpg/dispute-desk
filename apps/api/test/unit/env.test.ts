@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { loadEnv } from '../src/config/env.js';
+import { loadEnv } from '../../src/config/env.js';
 
 describe('loadEnv', () => {
   it('applies defaults when only required values are set', () => {
