@@ -154,8 +154,8 @@ excluded: those are process entry points and command-line wrappers, exercised by
 and by manual runs.
 
 ```
- Test Files  32 passed (32)
-      Tests  739 passed (739)
+ Test Files  33 passed (33)
+      Tests  742 passed (742)
 Statements   : 94.61% ( 844/892 )
 Branches     : 85.34% ( 489/573 )
 Functions    : 94.44% ( 187/198 )
@@ -217,6 +217,126 @@ All files          |   94.61 |    85.34 |   94.44 |   96.65 |
 ```
 
 </details>
+
+### Web unit tests
+
+```bash
+npm run coverage -w @dispute-desk/web
+```
+
+Covers the logic the web unit tests target: `src/lib/**` (money, amount parsing, deadlines,
+labels) and `src/api/client.ts`. React pages and components are covered by the Playwright
+suite in a real browser instead, which reports no line coverage. **CI threshold**
+(`apps/web/vite.config.ts`): statements 86, branches 90, functions 72, lines 88.
+
+<details><summary>Raw output: web coverage</summary>
+
+```
+
+> @dispute-desk/web@0.0.0 coverage
+> vitest run --coverage
+
+
+ RUN  v5.1.2 /home/user/dispute-desk/apps/web
+      Coverage enabled with v8
+
+
+ Test Files  4 passed (4)
+      Tests  52 passed (52)
+   Start at  07:51:43
+   Duration  366ms (tests 30%, worker 28%, import 27%, transform 14%)
+
+ % Coverage report from v8
+
+=============================== Coverage summary ===============================
+Statements   : 88.8% ( 111/125 )
+Branches     : 93.25% ( 83/89 )
+Functions    : 75% ( 18/24 )
+Lines        : 91.17% ( 93/102 )
+================================================================================
+--------------|---------|----------|---------|---------|------------------------
+File          | % Stmts | % Branch | % Funcs | % Lines | Uncovered Line #s
+--------------|---------|----------|---------|---------|------------------------
+All files     |    88.8 |    93.25 |      75 |   91.17 |
+ api          |   81.08 |    88.63 |    64.7 |   85.48 |
+  client.ts   |   81.08 |    88.63 |    64.7 |   85.48 | 43,51-53,66-68,131,144
+ lib          |     100 |    97.77 |     100 |     100 |
+  labels.ts   |     100 |    85.71 |     100 |     100 | 32
+--------------|---------|----------|---------|---------|------------------------
+```
+
+</details>
+
+## Recorded runs: quickstart and graceful stop
+
+These back figures quoted in the README and the walkthroughs.
+
+**Quickstart from a fresh clone** (the README's three commands). Timed with `date +%s%N`
+around each command; "ready" is when `npm run demo` printed its "Open" line, which it does
+only once the web app answers through its proxy. The npm cache was warm, so a first-time
+install on a new machine takes longer.
+
+```
+date: 2026-12-14T07:48:26Z
+machine: 4 vCPU, 15 GiB, Linux 6.18.44-fc-v1607, node v22.23.5, docker 29.9.3
+state: fresh clone; docker volume removed (docker compose down -v); npm cache warm
+
+$ git clone … && cd dispute-desk      # here: git clone --branch phase-7-polish /home/user/dispute-desk
+  -> 39 ms
+$ npm ci
+found 0 vulnerabilities
+  -> 3543 ms
+$ npm run demo
+  -> ready after 12610 ms
+Created .env from .env.example (local-only placeholder values).
+▶ Waiting for Postgres to accept connections
+▶ Building the API
+▶ Starting the API on http://localhost:3000 (migrations, worker, sweeper)
+▶ Creating the admin user (from .env)
+{"adminUserId":1,"username":"admin"}
+▶ Seeding demo disputes through signed webhooks
+sent 18 signed webhooks for 12 cases
+added a note and a partial refund through the API
+{"cases":12,"eventsSent":18}
+▶ Starting the web app
+  VITE v8.4.2  ready in 137 ms
+✔ Open http://localhost:5173 and sign in with ADMIN_USERNAME / ADMIN_PASSWORD from .env (Ctrl+C to stop).
+$ curl -s localhost:5173/readyz
+{"status":"ready","migrations":5}
+$ curl -s -o /dev/null -w "%{http_code}" localhost:5173/
+200
+```
+
+**Graceful stop of the API container.** The API drains in-flight work and closes the pool on
+SIGTERM.
+
+```
+date: 2026-12-14T07:49:14Z
+machine: 4 vCPU, Linux 6.18.44-fc-v1607, docker 29.9.3; image dispute-desk-api:local built from 0b8cbcc
+$ docker compose --profile app up -d --no-build --wait api
+ Container dispute-desk-postgres-1 Running
+ Container dispute-desk-api-1 Creating
+ Container dispute-desk-api-1 Created
+ Container dispute-desk-postgres-1 Waiting
+ Container dispute-desk-postgres-1 Healthy
+ Container dispute-desk-api-1 Starting
+ Container dispute-desk-api-1 Started
+ Container dispute-desk-api-1 Waiting
+ Container dispute-desk-postgres-1 Waiting
+ Container dispute-desk-postgres-1 Healthy
+ Container dispute-desk-api-1 Healthy
+$ docker exec dispute-desk-api-1 id
+uid=1000(node) gid=1000(node) groups=1000(node)
+$ curl -s localhost:3000/readyz
+{"status":"ready","migrations":5}
+$ time docker stop <api>
+  -> 178 ms
+$ docker inspect -f "{{.State.ExitCode}}" <api>
+0
+$ docker logs <api> | grep -i shut
+{"level":30,"time":1797234561042,"pid":1,"hostname":"2e7314a1975b","signal":"SIGTERM","drainMs":0,"msg":"shutting down"}
+{"level":30,"time":1797234561043,"pid":1,"hostname":"2e7314a1975b","msg":"shutdown complete"}
+```
 
 ## Raw output: benchmark runs
 
