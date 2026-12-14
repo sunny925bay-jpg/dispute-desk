@@ -659,3 +659,41 @@ A pgmigrations write test was added.
 
 **Still unverified here.** The cloud deploy, real Vercel cookie passthrough, Render's actual hop
 count, and the web image's nginx stage.
+
+## ADR-022: Phase 7 final-audit fixes
+
+**Status:** accepted (phase 7, after an independent final audit)
+
+An independent auditor checked the finished repository against SPEC.md, CLAUDE.md and PLAN.md.
+Its findings and what was done:
+
+1. **A fix claimed in ADR-021 (item 8) had not been applied.** The seed script did not throw on
+   a failed note or refund call. The edit had silently failed to match after Prettier rewrapped
+   the file. Fixed, and this time covered by `integration/seed-failures.test.ts`, which fails
+   against the old code. Since then every scripted edit asserts that it matched.
+2. **The quickstart had five commands; the spec asks for fewer than five.** It is now three:
+   `npm run demo` creates `.env` from `.env.example` and starts Postgres with
+   `docker compose up -d --wait`. The demo also prints its "Open" line only once the web app
+   answers: the first timed run showed the line before Vite was listening.
+3. **Numbers without recorded raw output.**
+   - The quickstart timing and the graceful `docker stop` are now recorded with raw output in
+     BENCHMARKS.md, "Recorded runs". The old "19 s" figure (five commands) is replaced.
+   - The phase-1 mutation table, the phase-4 manual API check and the phase-6 test counts are
+     now labelled as manual or historical observations whose output was not retained. Each is
+     also asserted by tests, whose current counts are recorded.
+4. **No web coverage.** Measured and thresholded (`apps/web/vite.config.ts`), raw output in
+   BENCHMARKS.md; `labels.test.ts` added.
+5. **Doc drift.** ARCHITECTURE.md (nine places), the ADR count in the README, ADR-019's retry
+   time (82 s, not 90 s), the README's claim about regression tests, and CLAUDE.md's PR wording.
+6. **`.env.example` gaps.** It now lists `HOST`, `COOKIE_SECURE`, `API_URL` and `SEED_TAG`.
+7. **Small items.** A note that `stripe-cli:latest` in compose is a dev-only tool image; the
+   audit script's header documents what its regex checks cannot catch.
+
+**Verified by hand, not by a regression test.** These fixes are UI or process behaviour with no
+cheap automated check, so they rest on manual verification:
+
+- The route-focus fix under React StrictMode (development only; production has no double
+  effect). Checked on screenshots of a full page load in `npm run demo`.
+- The CSS-module leak (`section + section` moved to a scoped class). Checked on screenshots.
+- The demo's Postgres readiness wait and web readiness wait. Checked by fresh-clone runs on a
+  removed Docker volume; the last run's output is in BENCHMARKS.md.
