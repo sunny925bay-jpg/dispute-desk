@@ -34,9 +34,9 @@ flowchart LR
 ```
 
 More detail: [ARCHITECTURE.md](docs/ARCHITECTURE.md) (data model, state machine, ledger,
-outbox, concurrency, failure modes) and [DECISIONS.md](docs/DECISIONS.md) (20 short ADRs).
+outbox, concurrency, failure modes) and [DECISIONS.md](docs/DECISIONS.md) (21 short ADRs).
 
-## Quickstart (5 commands)
+## Quickstart (3 commands)
 
 Requires Node 22, Docker, and free ports 3000, 5173 and 5432.
 
@@ -45,15 +45,7 @@ git clone https://github.com/sunny925bay-jpg/dispute-desk.git && cd dispute-desk
 ```
 
 ```bash
-cp .env.example .env
-```
-
-```bash
 npm ci
-```
-
-```bash
-docker compose up -d --wait postgres
 ```
 
 ```bash
@@ -61,8 +53,9 @@ npm run demo
 ```
 
 Then open <http://localhost:5173> and sign in as `admin` with the `ADMIN_PASSWORD` from `.env`.
-`npm run demo` builds and starts the API (migrations, outbox worker, deadline sweeper), creates
-the admin, seeds 12 cases **through signed webhooks**, and starts the web app.
+`npm run demo` creates `.env` from `.env.example` if needed, starts Postgres with docker
+compose, builds and starts the API (migrations, outbox worker, deadline sweeper), creates the
+admin, seeds 12 cases **through signed webhooks**, and starts the web app.
 
 To try a single webhook yourself: `npm run simulate:webhook -w @dispute-desk/api -- --replay 3`.
 With Stripe test keys in `.env`, `docker compose --profile stripe up -d` forwards real test-mode
@@ -142,9 +135,11 @@ npm run lint && npm run typecheck && npm run format:check
   - The sweeper survives crashes and races.
   - Property tests (fast-check) cover random event sequences, run both sequentially and
     concurrently.
-- **Independent review.** Every phase was reviewed independently, and each finding that could
-  be expressed as a test got one that fails against the old code (see the ADRs and
-  [walkthroughs](docs/walkthroughs/)).
+- **Independent review.** Every phase was reviewed independently. Most findings that could be
+  expressed as a test got one, confirmed to fail against the old code. The exceptions are
+  listed in ADR-022: the StrictMode focus fix, the CSS leak and the demo's Postgres wait were
+  verified by hand (screenshots, fresh-clone runs) rather than by a regression test (see the
+  ADRs and [walkthroughs](docs/walkthroughs/)).
 - **Coverage.** Measured, with a CI threshold just below the measured value
   ([BENCHMARKS.md](docs/BENCHMARKS.md#coverage)).
 - **Benchmarks** are real runs with their raw output: [docs/BENCHMARKS.md](docs/BENCHMARKS.md).

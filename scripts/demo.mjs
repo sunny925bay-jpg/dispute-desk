@@ -4,13 +4,23 @@
 //   2. create the admin user from ADMIN_USERNAME / ADMIN_PASSWORD in .env
 //   3. seed 12 demo disputes through signed webhooks (the real code path)
 //   4. start the web app on http://localhost:5173 (proxies /api to the API)
-// Ctrl+C stops everything. Requires Postgres (docker compose up -d postgres) and a .env file.
+// Ctrl+C stops everything. Creates .env from .env.example if missing and starts Postgres with
+// docker compose, so a fresh clone needs only: npm ci && npm run demo.
 import { spawn, spawnSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
+import { copyFileSync, existsSync } from 'node:fs';
 
 if (!existsSync('.env')) {
-  console.error('No .env found. Run: cp .env.example .env');
-  process.exit(1);
+  copyFileSync('.env.example', '.env');
+  console.log('Created .env from .env.example (local-only placeholder values).');
+}
+{
+  const r = spawnSync('docker', ['compose', 'up', '-d', '--wait', 'postgres'], {
+    stdio: 'inherit',
+  });
+  if (r.status !== 0) {
+    console.error('Could not start Postgres with docker compose. Is Docker running?');
+    process.exit(1);
+  }
 }
 const npm = process.platform === 'win32' ? 'npm.cmd' : 'npm';
 const children = [];
