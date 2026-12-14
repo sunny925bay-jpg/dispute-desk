@@ -133,7 +133,10 @@ describe('processing Stripe dispute events', () => {
   });
 
   it('replaying every event again changes nothing', async () => {
-    const l = lifecycle();
+    // Fixed timestamps: the fixture otherwise derives created/due_by from the current second,
+    // which would make a "replay" a genuinely newer event with a different deadline.
+    const t = Math.floor(Date.now() / 1000);
+    const l = lifecycle({ createdSec: t, dueBy: t + 7 * 86_400 });
     const evs = [l.created(), l.closed({ status: 'won', submissionCount: 1 })];
     await deliver(evs);
     const c = await caseFor(l.ids.disputeId);
