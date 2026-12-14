@@ -68,26 +68,46 @@ export function requireAuth(req: FastifyRequest): SessionUser {
   return user;
 }
 
-/** Simple in-memory brute-force brake: per instance, per IP+username, sliding 15 minutes. */
-class LoginLimiter {
+/**
+ * In-memory brute-force brake: per instance, per client IP + username, sliding 15 minutes.
+ * An attempt is *reserved* before the (slow) password check, so a burst of concurrent requests
+ * cannot all slip past the limit while their checks are still running.
+ */
+export class LoginLimiter {
   private readonly failures = new Map<string, number[]>();
+  private readonly inFlight = new Map<string, number>();
   constructor(
     private readonly max = 10,
     private readonly windowMs = 15 * 60 * 1000,
   ) {}
-  private recent(key: string): number[] {
-    const now = Date.now();
+  private recent(key: string, now: number): number[] {
     const list = (this.failures.get(key) ?? []).filter((t) => now - t < this.windowMs);
-    this.failures.set(key, list);
+    if (list.length > 0) this.failures.set(key, list);
+    else this.failures.delete(key);
     return list;
   }
-  blocked(key: string): boolean {
-    return this.recent(key).length >= this.max;
+  /** Reserve an attempt; false means "blocked". Always pair with succeed() or fail(). */
+  tryAcquire(key: string): boolean {
+    const now = Date.now();
+    if (this.failures.size > 10_000) for (const k of [...this.failures.keys()]) this.recent(k, now);
+    const used = this.recent(key, now).length + (this.inFlight.get(key) ?? 0);
+    if (used >= this.max) return false;
+    this.inFlight.set(key, (this.inFlight.get(key) ?? 0) + 1);
+    return true;
+  }
+  private release(key: string): void {
+    const n = (this.inFlight.get(key) ?? 1) - 1;
+    if (n > 0) this.inFlight.set(key, n);
+    else this.inFlight.delete(key);
   }
   fail(key: string): void {
-    this.recent(key).push(Date.now());
+    this.release(key);
+    const list = this.recent(key, Date.now());
+    list.push(Date.now());
+    this.failures.set(key, list);
   }
-  reset(key: string): void {
+  succeed(key: string): void {
+    this.release(key);
     this.failures.delete(key);
   }
 }
@@ -105,15 +125,19 @@ export function authRoutes(app: FastifyInstance, opts: AuthOptions): void {
   app.post('/api/auth/login', async (req, reply) => {
     const body = LoginBody.parse(req.body);
     const key = `${req.ip}|${body.username}`;
-    if (limiter.blocked(key))
+    if (!limiter.tryAcquire(key)) {
       throw new HttpError(429, 'too_many_attempts', 'too many failed sign-ins; try later');
-    const user = await findUserForLogin(opts.pool, body.username);
-    const ok = await verifyPassword(user?.passwordHash, body.password);
-    if (!ok || !user) {
-      limiter.fail(key);
-      throw new HttpError(401, 'invalid_credentials', 'wrong username or password');
     }
-    limiter.reset(key);
+    let user: Awaited<ReturnType<typeof findUserForLogin>>;
+    let ok = false;
+    try {
+      user = await findUserForLogin(opts.pool, body.username);
+      ok = await verifyPassword(user?.passwordHash, body.password);
+    } finally {
+      if (ok) limiter.succeed(key);
+      else limiter.fail(key);
+    }
+    if (!ok || !user) throw new HttpError(401, 'invalid_credentials', 'wrong username or password');
     // A fresh session on every sign-in (no session fixation); any old cookie is replaced.
     if (req.sessionToken) await deleteSession(opts.pool, req.sessionToken);
     const s = await createSession(opts.pool, user.id);

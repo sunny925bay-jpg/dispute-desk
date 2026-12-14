@@ -135,6 +135,40 @@ describe('admin auth', () => {
     expect(res.statusCode).toBe(429);
   });
 
+  it('the brake also holds against a concurrent burst (attempts are reserved before checking)', async () => {
+    await signIn(app, db.pool, { username: 'burst-victim', password: 'burst victim password 1' });
+    const results = await Promise.all(
+      Array.from({ length: 30 }, (_, i) => login('burst-victim', `concurrent guess ${i}`)),
+    );
+    const codes = results.map((r) => r.statusCode);
+    expect(codes.filter((c) => c === 401).length).toBeLessThanOrEqual(10);
+    expect(codes.filter((c) => c === 429).length).toBeGreaterThanOrEqual(20);
+  });
+
+  it('keys the brake on the real client IP only when proxy hops are configured', async () => {
+    const proxied = await buildApp({
+      pool: db.pool,
+      webhookSecret: TEST_SECRET,
+      trustProxyHops: 1,
+    });
+    try {
+      await signIn(proxied, db.pool, { username: 'proxied', password: 'proxied password 12' });
+      const attempt = (ip: string, password: string) =>
+        proxied.inject({
+          method: 'POST',
+          url: '/api/auth/login',
+          headers: { 'x-forwarded-for': ip },
+          payload: { username: 'proxied', password },
+        });
+      for (let i = 0; i < 10; i++) await attempt('203.0.113.9', `wrong ${i} attempt`);
+      expect((await attempt('203.0.113.9', 'proxied password 12')).statusCode).toBe(429);
+      // A different real client is not locked out by the attacker.
+      expect((await attempt('198.51.100.7', 'proxied password 12')).statusCode).toBe(200);
+    } finally {
+      await proxied.close();
+    }
+  });
+
   it('validates the login body', async () => {
     const res = await app.inject({
       method: 'POST',
