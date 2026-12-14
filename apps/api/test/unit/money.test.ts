@@ -1,6 +1,7 @@
 import fc from 'fast-check';
 import { describe, expect, it } from 'vitest';
 import {
+  MINOR_UNITS,
   MoneyError,
   add,
   compare,
@@ -29,6 +30,10 @@ describe('money helpers', () => {
     [1, 'usd'],
     [1, 'US'],
     [1, 'US$'],
+    [1, 'ZZZ'], // well-formed but not a currency
+    [1, 'XAU'], // gold: an ISO code, but not money we handle
+    [1, 'HUF'], // special Stripe rules: deliberately unsupported
+    [1, 'ISK'],
   ])('rejects money(%s, %j)', (amount, currency) => {
     expect(() => money(amount, currency)).toThrow(MoneyError);
   });
@@ -56,6 +61,8 @@ describe('money helpers', () => {
     ['EUR', 2],
     ['JPY', 0],
     ['KWD', 3],
+    ['IDR', 2], // CLDR displays 0 decimals, but the minor unit is 2
+    ['KRW', 0],
   ])('knows %s has %i minor-unit digits', (currency, digits) => {
     expect(minorUnitDigits(currency)).toBe(digits);
   });
@@ -77,13 +84,16 @@ describe('money helpers', () => {
     [-5, 'USD', '-$0.05'],
     [500, 'JPY', '¥500'],
     [Number.MAX_SAFE_INTEGER, 'USD', '$90,071,992,547,409.91'],
+    [123456, 'IDR', 'IDR 1,234.56'], // Intl alone would show "IDR 1,235": digits are pinned
+    [1234, 'KWD', 'KWD 1.234'],
   ])('formatMoney(%i %s) = %s (exact, no float rounding)', (cents, currency, expected) => {
-    expect(formatMoney(money(cents, currency))).toBe(expected);
+    // Intl separates a currency code from the number with a no-break space (U+00A0).
+    expect(formatMoney(money(cents, currency)).replace(/\u00a0/g, ' ')).toBe(expected);
   });
 });
 
 const cents = fc.integer({ min: -(2 ** 50), max: 2 ** 50 });
-const cur = fc.constantFrom('USD', 'JPY', 'KWD', 'EUR');
+const cur = fc.constantFrom(...Object.keys(MINOR_UNITS));
 
 describe('money properties', () => {
   it('add and subtract are inverses; negate is an involution', () => {
