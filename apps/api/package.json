@@ -13,7 +13,9 @@
     "start": "node dist/main.js",
     "dev": "npm run build && node --env-file-if-exists=../../.env dist/main.js",
     "simulate:webhook": "npm run build && node --env-file-if-exists=../../.env dist/scripts/simulate-webhook.js",
-    "admin:create": "npm run build && node --env-file-if-exists=../../.env dist/scripts/create-admin.js"
+    "admin:create": "npm run build && node --env-file-if-exists=../../.env dist/scripts/create-admin.js",
+    "seed": "npm run build && node --env-file-if-exists=../../.env dist/scripts/seed.js",
+    "e2e:server": "node dist/scripts/e2e-server.js"
   },
   "dependencies": {
     "argon2": "^0.45.3",
