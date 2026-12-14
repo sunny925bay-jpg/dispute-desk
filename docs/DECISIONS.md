@@ -313,7 +313,8 @@ that does the work.
   behind the lock, and there is no separate "claimed" status to clean up after a crash: the
   lock dies with the connection.
 - Ordering is best-effort (oldest ready first). The mapping's forward-only planning (ADR-009)
-  makes processing order irrelevant to the final state.
+  makes processing order irrelevant to the final _status_. The one non-monotonic field,
+  `evidence_due_by`, is ordered explicitly by Stripe's event timestamp (ADR-014).
 - Per-dispute serialization uses a transaction-scoped advisory lock on the Stripe dispute id.
 
 ---
@@ -340,3 +341,33 @@ the spec asks before adding major dependencies, and the API never calls Stripe o
   expected defaults object was extended. No assertion was removed.
 - `migrations.test.ts`: the expected table list and migration count now include the new
   migration.
+
+---
+
+## ADR-014: Phase 3 review fixes
+
+**Status:** accepted (phase 3, after independent review)
+
+**Findings and fixes.**
+
+1. **Old events could move the deadline back.** When the status did not change, a late, older
+   event overwrote a newer `due_by`. Intake now records `stripe_object_id` (`data.object.id`),
+   and a deadline may change only if the event is at least as new as every event already
+   applied to that dispute. On a tie, the later deadline wins.
+2. **A failure after the handler could stall the queue.** If marking the row processed (or
+   `COMMIT`) failed, the code tried to roll back to a released savepoint. That hid the real
+   error, recorded nothing, and left the row first in line forever. Now the transaction is
+   rolled back and the attempt is recorded in a fresh one, with backoff.
+3. The "two events, same new dispute" test passed even without the advisory lock. It now also
+   asserts that no retry was needed.
+4. **No timeouts.** Each job now sets `lock_timeout` (5 s) and `statement_timeout` (30 s), so a
+   stuck lock holder causes a failed attempt instead of a frozen worker.
+5. **Dead letters had no runbook.** Added to ARCHITECTURE.md; phase 4 adds an admin endpoint.
+6. **Nits.**
+   - `drain` honours the abort signal.
+   - Connections whose `ROLLBACK` failed are destroyed rather than returned to the pool.
+   - 413/415 responses have their own error codes.
+   - U+0000 in a payload is replaced with U+FFFD before storing.
+
+Every fix has a test. The tests for findings 1, 2 and 4 were run against the old code and
+failed. No test was weakened.
