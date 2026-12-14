@@ -182,6 +182,65 @@ describe('outbox worker: retries, backoff and dead letters', () => {
     expect((await outboxRow(id)).dead_at).not.toBeNull();
   });
 
+  it('a failure AFTER the handler (marking processed) is recorded with the real error and does not starve the queue (review finding 3.2)', async () => {
+    const [poison = '', healthy = ''] = await ingest(2);
+    await db.pool.query(`
+      CREATE FUNCTION test_poison() RETURNS trigger LANGUAGE plpgsql AS $$
+      BEGIN
+        IF NEW.stripe_event_id = '${poison}' AND NEW.processed_at IS NOT NULL THEN
+          RAISE EXCEPTION 'simulated failure while marking processed';
+        END IF;
+        RETURN NEW;
+      END $$;
+      CREATE TRIGGER test_poison BEFORE UPDATE ON webhook_events FOR EACH ROW EXECUTE FUNCTION test_poison();`);
+    try {
+      const opts = workerOptions(db.pool, { backoffMs: () => 60_000 });
+      await drain(opts);
+      const p = await outboxRow(poison);
+      expect(p.attempts).toBe(1);
+      expect(p.processed_at).toBeNull();
+      expect(p.last_error).toMatch(/simulated failure while marking processed/);
+      expect(p.due_in_ms).toBeGreaterThan(55_000); // backed off, not re-claimed first forever
+      expect((await outboxRow(healthy)).processed_at).not.toBeNull(); // the queue kept moving
+      expect(await disputesFor(poison)).toBe(0); // its handler's writes were rolled back
+    } finally {
+      await db.pool.query(
+        'DROP TRIGGER test_poison ON webhook_events; DROP FUNCTION test_poison();',
+      );
+    }
+  });
+
+  it('a job blocked on a lock times out into a normal failed attempt (review finding 3.4)', async () => {
+    const e = disputeEvent();
+    await recordStripeEvent(db.pool, StripeEventSchema.parse(e), e);
+    const blocker = await db.connect();
+    try {
+      // Hold the advisory lock the handler needs for this Stripe dispute.
+      await blocker.query('BEGIN');
+      await blocker.query('SELECT pg_advisory_xact_lock(hashtextextended($1, 0))', [
+        e.data.object.id,
+      ]);
+      const started = Date.now();
+      expect(
+        await processOne(workerOptions(db.pool, { lockTimeoutMs: 200, backoffMs: () => 60_000 })),
+      ).toBe(true);
+      expect(Date.now() - started).toBeLessThan(5_000);
+      const row = await outboxRow(e.id);
+      expect(row.attempts).toBe(1);
+      expect(row.last_error).toMatch(/lock timeout/);
+    } finally {
+      await blocker.query('ROLLBACK');
+    }
+  });
+
+  it('drain stops when its signal is aborted', async () => {
+    await ingest(3);
+    const ctl = new AbortController();
+    ctl.abort();
+    expect(await drain({ ...workerOptions(db.pool), signal: ctl.signal })).toBe(0);
+    await drain(workerOptions(db.pool)); // leave the queue empty for later tests
+  });
+
   it('a deferred ledger violation inside the handler is caught as a failed attempt, not a stuck row', async () => {
     const [id = ''] = await ingest(1);
     const opts = workerOptions(db.pool, {
