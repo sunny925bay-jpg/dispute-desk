@@ -37,7 +37,8 @@ export function useLogout() {
   const qc = useQueryClient();
   return useMutation({
     mutationFn: () => api<undefined>('POST', '/api/auth/logout'),
-    onSettled: () => {
+    // Only forget the session once the server has really ended it.
+    onSuccess: () => {
       setCsrfToken(null);
       qc.clear();
     },
@@ -64,8 +65,9 @@ export function useDisputes(p: ListParams) {
   });
 }
 
-export function useDispute(id: number) {
+export function useDispute(id: number, enabled = true) {
   return useQuery({
+    enabled,
     queryKey: keys.dispute(id),
     queryFn: () => api<DisputeDetail>('GET', `/api/disputes/${id}`),
   });

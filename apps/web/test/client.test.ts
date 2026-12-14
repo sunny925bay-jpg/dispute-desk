@@ -2,7 +2,10 @@ import { afterEach, describe, expect, it } from 'vitest';
 import {
   ApiError,
   ServerWakingError,
+  WAKE_RETRIES,
   api,
+  retryDelay,
+  sessionEndedStore,
   setCsrfToken,
   setFetch,
   shouldRetry,
@@ -76,11 +79,25 @@ describe('api client', () => {
     await expect(api('GET', '/api/disputes')).rejects.toBeInstanceOf(ServerWakingError);
   });
 
-  it('retries while waking (for about 90 s) but never retries 4xx', () => {
-    expect(shouldRetry(29, new ServerWakingError('x'))).toBe(true);
-    expect(shouldRetry(30, new ServerWakingError('x'))).toBe(false);
+  it('retries while waking (about 82 s in total) but never retries 4xx', () => {
+    expect(shouldRetry(WAKE_RETRIES - 1, new ServerWakingError('x'))).toBe(true);
+    expect(shouldRetry(WAKE_RETRIES, new ServerWakingError('x'))).toBe(false);
+    let total = 0;
+    for (let i = 0; i < WAKE_RETRIES; i++) total += retryDelay(i);
+    expect(total).toBe(82_000);
     expect(shouldRetry(0, new ApiError(401, 'unauthenticated', 'x'))).toBe(false);
     expect(shouldRetry(0, new ApiError(409, 'version_conflict', 'x'))).toBe(false);
     expect(shouldRetry(0, new ApiError(500, 'internal', 'x'))).toBe(true);
+  });
+
+  it('a 401 anywhere except sign-in flags the session as ended', async () => {
+    sessionEndedStore.set(false);
+    setFetch(respond(401, { error: { code: 'invalid_credentials', message: 'no' } }));
+    await api('POST', '/api/auth/login', {}).catch(() => undefined);
+    expect(sessionEndedStore.get()).toBe(false);
+    setFetch(respond(401, { error: { code: 'unauthenticated', message: 'sign in first' } }));
+    await api('GET', '/api/ledger/trial-balance').catch(() => undefined);
+    expect(sessionEndedStore.get()).toBe(true);
+    sessionEndedStore.set(false);
   });
 });

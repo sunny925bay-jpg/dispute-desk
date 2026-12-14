@@ -18,3 +18,17 @@
   color: #7f1d1d;
   border: 1px solid #b91c1c;
 }
+.notice {
+  padding: 0.75rem;
+  border-radius: 6px;
+  background: #eff6ff;
+  color: #1e3a8a;
+  border: 1px solid #1d4ed8;
+}
+.wrap h1:focus {
+  outline: none;
+}
+.wrap h1:focus-visible {
+  outline: 3px solid var(--focus);
+  outline-offset: 2px;
+}

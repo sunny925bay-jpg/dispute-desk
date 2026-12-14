@@ -38,6 +38,29 @@ function setWaking(v: boolean): void {
   waking = v;
   for (const l of listeners) l();
 }
+/** Called when a query has finally given up, so the banner never claims to still be retrying. */
+export function clearWaking(): void {
+  setWaking(false);
+}
+
+// --- "session ended" signal: any 401 outside sign-in sends the agent back to /login ----------
+let sessionEnded = false;
+const sessionListeners = new Set<() => void>();
+export const sessionEndedStore = {
+  subscribe: (l: () => void): (() => void) => {
+    sessionListeners.add(l);
+    return () => {
+      sessionListeners.delete(l);
+    };
+  },
+  get: (): boolean => sessionEnded,
+  set: (v: boolean): void => {
+    if (sessionEnded === v) return;
+    sessionEnded = v;
+    for (const l of sessionListeners) l();
+  },
+};
+
 export const wakeStore = {
   subscribe: (l: () => void): (() => void) => {
     listeners.add(l);
@@ -95,6 +118,7 @@ export async function api<T>(method: 'GET' | 'POST', path: string, body?: unknow
     // non-JSON body
   }
   if (!res.ok) {
+    if (res.status === 401 && !path.startsWith('/api/auth/login')) sessionEndedStore.set(true);
     if (isErrorBody(json)) {
       throw new ApiError(
         res.status,
@@ -109,9 +133,13 @@ export async function api<T>(method: 'GET' | 'POST', path: string, body?: unknow
   return json as T;
 }
 
-/** React Query retry policy: keep retrying while the server wakes (~90 s), never retry 4xx. */
+/**
+ * React Query retry policy: keep retrying while the server wakes, never retry 4xx.
+ * 18 retries with retryDelay below wait 1+2+4+15×5 = 82 s in total, about a Render cold start.
+ */
+export const WAKE_RETRIES = 18;
 export function shouldRetry(failureCount: number, error: unknown): boolean {
-  if (error instanceof ServerWakingError) return failureCount < 30;
+  if (error instanceof ServerWakingError) return failureCount < WAKE_RETRIES;
   if (error instanceof ApiError) return error.status >= 500 && failureCount < 2;
   return failureCount < 2;
 }

@@ -3,6 +3,7 @@ import type { ComponentProps } from 'react';
 import { useLocation, useNavigate } from 'react-router';
 import { ApiError, ServerWakingError } from '../api/client';
 import { useLogin } from '../api/hooks';
+import { useRouteFocus } from '../components/useRouteFocus';
 import styles from './LoginPage.module.css';
 
 type OnSubmit = NonNullable<ComponentProps<'form'>['onSubmit']>;
@@ -11,10 +12,12 @@ export function LoginPage() {
   const login = useLogin();
   const navigate = useNavigate();
   const location = useLocation();
-  const from = (location.state as { from?: string } | null)?.from ?? '/disputes';
+  const state = location.state as { from?: string; expired?: boolean } | null;
+  const from = state?.from ?? '/disputes';
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const errorRef = useRef<HTMLDivElement>(null);
+  useRouteFocus();
 
   useEffect(() => {
     document.title = 'Sign in · Dispute Desk';
@@ -52,6 +55,11 @@ export function LoginPage() {
     <>
       <main id="main" className={styles.wrap}>
         <h1>Sign in to Dispute Desk</h1>
+        {state?.expired && !login.error ? (
+          <p role="status" className={styles.notice}>
+            Your session has ended. Please sign in again to continue.
+          </p>
+        ) : null}
         <form className={styles.form} onSubmit={onSubmit} noValidate>
           {message ? (
             <div ref={errorRef} tabIndex={-1} role="alert" className={styles.error}>
