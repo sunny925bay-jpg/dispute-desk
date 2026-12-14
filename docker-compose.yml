@@ -1,0 +1,38 @@
+# Local development stack.
+#   docker compose up -d postgres              -> database only
+#   docker compose --profile stripe up -d      -> also forward Stripe test-mode webhooks
+name: dispute-desk
+
+services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-dispute}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-dispute}
+      POSTGRES_DB: ${POSTGRES_DB:-dispute_desk}
+    ports:
+      - '${POSTGRES_PORT:-5432}:5432'
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready -U "$${POSTGRES_USER}" -d "$${POSTGRES_DB}"']
+      interval: 2s
+      timeout: 3s
+      retries: 30
+
+  # Forwards Stripe TEST-MODE webhooks to the API running on the host.
+  # Needs STRIPE_API_KEY (an sk_test_... key) in your local .env. Never commit it.
+  stripe-cli:
+    image: stripe/stripe-cli:latest
+    profiles: ['stripe']
+    command: >-
+      listen
+      --forward-to http://host.docker.internal:${PORT:-3000}/webhooks/stripe
+      --events charge.dispute.created,charge.dispute.updated,charge.dispute.closed,charge.dispute.funds_withdrawn,charge.dispute.funds_reinstated
+    environment:
+      STRIPE_API_KEY: ${STRIPE_API_KEY:-}
+    extra_hosts:
+      - 'host.docker.internal:host-gateway'
+
+volumes:
+  pgdata:
