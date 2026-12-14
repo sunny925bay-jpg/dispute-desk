@@ -32,8 +32,8 @@ auto-suspends; its wake-up is much shorter.
 - Generate two secrets locally (never paste them into chat or commit them):
 
   ```bash
-  openssl rand -base64 32   # app database password
-  openssl rand -base64 24   # admin password (12+ characters required)
+  openssl rand -hex 32      # app database password (hex: safe to put in a URL unencoded)
+  openssl rand -base64 24   # admin password (12+ characters required; never goes in a URL)
   ```
 
 ## 1. Neon (Postgres 16)
@@ -48,7 +48,8 @@ auto-suspends; its wake-up is much shorter.
      pooler (PgBouncer) does not support.
    - The traffic here is tiny; the pooler is not needed.
    - Save it locally as `OWNER_DATABASE_URL`.
-3. Apply the migrations once, from your machine:
+3. Apply the migrations from your machine, now and **before deploying any version that adds a
+   migration**:
 
    ```bash
    cd apps/api
@@ -59,10 +60,11 @@ auto-suspends; its wake-up is much shorter.
    disable the ledger's triggers:
 
    ```bash
-   psql "$OWNER_DATABASE_URL" -v app_password="'<app database password>'" -f ../../docs/sql/app-role.sql
+   psql "$OWNER_DATABASE_URL" -v app_password='<app database password>' -f ../../docs/sql/app-role.sql
    ```
 
-   Build the app's connection string from the owner string by swapping the user and password:
+   Build the app's connection string from the owner string by swapping the user and password.
+   The hex password needs no URL encoding; any other password must be percent-encoded:
    `postgresql://dispute_desk_app:<app database password>@<neon host>/neondb?sslmode=require`.
    Save it as `APP_DATABASE_URL`.
 
@@ -87,19 +89,34 @@ auto-suspends; its wake-up is much shorter.
    - Health check path: **`/readyz`**.
 3. **Environment** variables:
 
-   | Key                      | Value                                                                                                             |
-   | ------------------------ | ----------------------------------------------------------------------------------------------------------------- |
-   | `NODE_ENV`               | `production`                                                                                                      |
-   | `DATABASE_URL`           | `APP_DATABASE_URL` from step 1.4                                                                                  |
-   | `MIGRATION_DATABASE_URL` | `OWNER_DATABASE_URL` from step 1.2 (lets future deploys apply new migrations)                                     |
-   | `RUN_MIGRATIONS`         | `true`                                                                                                            |
-   | `STRIPE_WEBHOOK_SECRET`  | from step 4 (use `whsec_placeholder` until then)                                                                  |
-   | `DISPUTE_FEE_DEFAULTS`   | e.g. `{"USD":{"received":1500,"countered":1500}}`: **set to your Stripe account's actual dispute fees** (ADR-002) |
-   | `TRUST_PROXY_HOPS`       | `1` (Render's proxy; see ADR-017)                                                                                 |
-   | `COOKIE_SECURE`          | `true`                                                                                                            |
-   | `COOKIE_SAMESITE`        | `Lax`                                                                                                             |
-   | `SHUTDOWN_DRAIN_MS`      | `5000`                                                                                                            |
-   | `LOG_LEVEL`              | `info`                                                                                                            |
+   | Key                     | Value                                                                                                             |
+   | ----------------------- | ----------------------------------------------------------------------------------------------------------------- |
+   | `NODE_ENV`              | `production`                                                                                                      |
+   | `DATABASE_URL`          | `APP_DATABASE_URL` from step 1.4                                                                                  |
+   | `RUN_MIGRATIONS`        | `false`: migrations are applied from your machine (step 1.3), not by the service                                  |
+   | `STRIPE_WEBHOOK_SECRET` | from step 4 (use `whsec_placeholder` until then)                                                                  |
+   | `DISPUTE_FEE_DEFAULTS`  | e.g. `{"USD":{"received":1500,"countered":1500}}`: **set to your Stripe account's actual dispute fees** (ADR-002) |
+   | `TRUST_PROXY_HOPS`      | `1` (Render's proxy; see ADR-017 and the note below)                                                              |
+   | `COOKIE_SECURE`         | `true`                                                                                                            |
+   | `COOKIE_SAMESITE`       | `Lax`                                                                                                             |
+   | `SHUTDOWN_DRAIN_MS`     | `5000`                                                                                                            |
+   | `LOG_LEVEL`             | `info`                                                                                                            |
+
+   **Why the owner's credentials are not given to the service.** `MIGRATION_DATABASE_URL` exists,
+   so the service could migrate itself at startup. But then a compromised process, or a leaked
+   environment dump, would hold credentials that _can_ disable the ledger's triggers. Keeping
+   only the least-privilege role on Render, and applying migrations from a trusted machine
+   before deploying a version that needs them, keeps that power out of the running service. If
+   you deploy before migrating, `/readyz` answers `migrations_pending` and Render keeps the
+   previous version serving.
+
+   **Rate limiting behind Vercel.** Browser traffic arrives Vercel → Render's proxy → API. With
+   `TRUST_PROXY_HOPS=1`, the client IP the login brake sees is Vercel's egress address, so the
+   brake is effectively per username. Anyone can lock out `admin` for 15 minutes with 10 bad
+   guesses. Setting 2 hops would fix browser traffic but let direct callers to Render forge
+   `X-Forwarded-For`. This is a documented limitation (ADR-020); a production system would key
+   on a header only Vercel can set, or use an edge rate limiter. The hop count is itself an
+   assumption until checked on a real deploy.
 
 4. **Create Web Service.** When the deploy finishes, open `https://<service>.onrender.com/readyz`.
    It should return `{"status":"ready","migrations":5}`. Note the URL as `API_URL`.
@@ -109,7 +126,8 @@ auto-suspends; its wake-up is much shorter.
 1. Edit `apps/web/vercel.json`: replace `YOUR-API.onrender.com` (three places) with your Render
    host. Commit and push.
 2. Vercel → **Add New → Project** → import the repo:
-   - Framework preset: **Vite**.
+   - Framework preset: **Vite**. Node.js version: **22.x** (Project Settings → General; the
+     root `package.json` `engines` field also pins it).
    - Root directory: **`apps/web`**. "Include files outside the root directory" must stay
      enabled, because the build reads `apps/api/src/money.ts`.
    - Install command: `cd ../.. && npm ci`.
@@ -140,7 +158,10 @@ prefer Vercel.
    - create a test dispute (a test card that triggers a dispute, per Stripe's testing docs), or
    - locally, with the Stripe CLI logged in to your test account: `stripe trigger charge.dispute.created`.
 
-   The case should appear in the app within a few seconds.
+   Open the web app first so the sleeping free-tier API is awake. A cold start (about a minute)
+   is longer than Stripe's webhook timeout: the first delivery then fails, and Stripe retries
+   it later with backoff, so the case can take minutes to appear. Once awake, a case appears
+   within a few seconds.
 
 **Unverified until done:** the contents of real test-mode payloads (ADR-002), especially
 whether fee details appear in `balance_transactions`. Check a stored payload:
@@ -172,10 +193,11 @@ It is idempotent: running it again sends duplicate events, which are acknowledge
 
 ## Troubleshooting
 
-| Symptom                                            | Likely cause                                                                                                        |
-| -------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------- |
-| `/readyz` → `migrations_pending`                   | `RUN_MIGRATIONS` off, or `MIGRATION_DATABASE_URL` missing when migrations were added                                |
-| Stripe shows 400 `invalid_signature`               | `STRIPE_WEBHOOK_SECRET` does not match the endpoint's signing secret                                                |
-| Sign-in works but the next request is 401          | The web app is calling Render directly instead of through the Vercel rewrite (the cookie is set for the wrong host) |
-| Every login gets 429 quickly                       | `TRUST_PROXY_HOPS` not set: every client shares Render's proxy IP                                                   |
-| Events dead-lettered with `MissingFeeDefaultError` | Add the currency to `DISPUTE_FEE_DEFAULTS`, then re-queue (ARCHITECTURE.md runbook)                                 |
+| Symptom                                                            | Likely cause                                                                                                                                         |
+| ------------------------------------------------------------------ | ---------------------------------------------------------------------------------------------------------------------------------------------------- |
+| `/readyz` → `migrations_pending`                                   | A version needing new migrations was deployed before step 1.3 was run for it. Run the migrations as the owner; Render then marks the service healthy |
+| The service crash-loops with `permission denied for schema public` | `RUN_MIGRATIONS=true` with only the app role available: the app role cannot create tables. Set `RUN_MIGRATIONS=false` and migrate as the owner       |
+| Stripe shows 400 `invalid_signature`                               | `STRIPE_WEBHOOK_SECRET` does not match the endpoint's signing secret                                                                                 |
+| Sign-in works but the next request is 401                          | The web app is calling Render directly instead of through the Vercel rewrite (the cookie is set for the wrong host)                                  |
+| `admin` gets 429 after someone else's failed guesses               | Behind Vercel the brake sees Vercel's IP, so it is per username (see the note in step 2). Wait 15 minutes; see ADR-020                               |
+| Events dead-lettered with `MissingFeeDefaultError`                 | Add the currency to `DISPUTE_FEE_DEFAULTS`, then re-queue (ARCHITECTURE.md runbook)                                                                  |

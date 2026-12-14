@@ -610,3 +610,52 @@ table owner_ can disable them. Local dev, tests and CI run as the owner. Product
   policy. The CI `docker` job builds both images.
 - Every cloud step in DEPLOY.md, which needs the owner's accounts.
 - The CI workflow, which runs once the repository is pushed.
+
+---
+
+## ADR-021: Phase 6 review fixes
+
+**Status:** accepted (phase 6, after independent review)
+
+1. **Major: the documented app password broke its own URL about half the time.**
+   `openssl rand -base64` output contains `/` and `+`, which are invalid unencoded in a
+   connection URL. Now `openssl rand -hex 32`. `app-role.sql` uses `:'app_password'`, so psql
+   quotes the value itself.
+2. **Owner credentials in the running service.** With `MIGRATION_DATABASE_URL` set on Render, a
+   compromised process could still disable the triggers. DEPLOY.md now sets
+   `RUN_MIGRATIONS=false` on Render and applies migrations from a trusted machine before each
+   deploy that needs them. `/readyz` reports `migrations_pending` if that was forgotten. The
+   variable remains for local and self-hosted use.
+3. **The app role could write `pgmigrations`.** Insert, update, delete and truncate are now
+   revoked. Tested: the role gets 42501.
+4. **Rate limiting behind Vercel is effectively per username,** because Vercel's egress IP
+   arrives as the client after one trusted hop. Documented as a limitation: anyone can lock out
+   `admin` for 15 minutes. Two hops would let direct callers forge `X-Forwarded-For`. A
+   production fix is a header only the edge can set, or an edge rate limiter.
+5. **Doc corrections.** Two troubleshooting rows were wrong, and the Stripe cold-start note was
+   missing (Stripe's timeout is shorter than a Render cold start).
+6. **`.dockerignore`.** It now excludes `.env*` at any depth. A nested `apps/web/.env.local`
+   could otherwise have baked `VITE_*` values into the bundle.
+7. **`.env.example`** documents `MIGRATION_DATABASE_URL`.
+8. **The seed script fails loudly.** It throws if a note or refund call isn't 2xx, or if the
+   cases never reach their final states.
+9. **Compose.** The API binds to `127.0.0.1` only, because it trusts one proxy hop; web waits
+   for the API to be _healthy_.
+10. **nginx.**
+    - Security headers on every response (`always`, and repeated where a location adds its
+      own).
+    - A strict CSP: no inline scripts or styles, same-origin only.
+    - `server_tokens off` and gzip.
+
+    The same CSP is in `vercel.json` and in `vite preview`. The **e2e suite therefore runs under
+    the production CSP**, and `csp.spec.ts` fails on any violation. The one inline style in
+    the app was moved to CSS.
+
+**Tests changed.** `app-role.test.ts` now substitutes the psql-quoted placeholder with
+`replaceAll`. The SQL comment that explains the quoting contains the same text, so `replace`
+hit the comment first. The file failed in `beforeAll`, and its 5 tests were skipped, not
+passed. That was caught by checking the "Test Files" line of the run, not only the test count.
+A pgmigrations write test was added.
+
+**Still unverified here.** The cloud deploy, real Vercel cookie passthrough, Render's actual hop
+count, and the web image's nginx stage.

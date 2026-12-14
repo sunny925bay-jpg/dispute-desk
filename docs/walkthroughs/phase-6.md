@@ -73,6 +73,25 @@ The CI-equivalent run locally (2026-12-14): format, lint, typecheck clean; api 7
 with coverage (94.61% statements, 85.34% branches, 94.44% functions, 96.65% lines); web 45/45;
 build; e2e 26/26.
 
+## Independent review
+
+The reviewer replayed the whole DEPLOY.md flow against a Neon-like database (a non-superuser
+owner), and it worked. It also found one real bug: the password command in DEPLOY.md
+(`openssl rand -base64`) produces `/` about half the time, which breaks the connection URL so the
+API wouldn't start. It is now hex.
+
+It also found:
+
+- the owner's credentials sitting in the running service;
+- the app role able to write the migrations table;
+- `.env` files in subfolders leaking into Docker builds;
+- missing security headers on assets;
+- a seed script that could report success after a failed API call;
+- rate limiting behind Vercel being effectively per username (now documented as a limitation).
+
+All are fixed (ADR-021). The web app now runs its whole e2e suite under the production
+Content-Security-Policy, with a test that fails on any violation.
+
 ## Three likely interview questions
 
 **1. Your ledger relies on triggers. Can't someone just disable them?**
