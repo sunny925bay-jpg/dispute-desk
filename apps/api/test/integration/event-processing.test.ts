@@ -293,5 +293,41 @@ describe('processing Stripe dispute events', () => {
       1,
     );
     expect((await caseFor(l.ids.disputeId))?.status).toBe('submitted');
+    // The advisory lock serialized them: neither event needed a retry (without the lock, the
+    // second insert hits the unique stripe_dispute_id and is retried; review finding 3.3).
+    expect(
+      await count(
+        db.pool,
+        `outbox o JOIN webhook_events w ON w.id = o.aggregate_id
+          WHERE w.stripe_object_id = $1 AND (o.attempts <> 1 OR o.last_error IS NOT NULL)`,
+        [l.ids.disputeId],
+      ),
+    ).toBe(0);
+  });
+
+  it('an older event processed late cannot move the deadline back (review finding 3.1)', async () => {
+    const l = lifecycle();
+    const now = Math.floor(Date.now() / 1000);
+    const d1 = now + 86_400;
+    const d2 = d1 + 9 * 86_400; // Stripe extended the deadline
+    await deliver([
+      l.created({ createdSec: now - 100, dueBy: d1 }),
+      l.updated({ createdSec: now - 10, dueBy: d2 }),
+      l.updated({ createdSec: now - 50, dueBy: d1 }), // older event, arriving last
+    ]);
+    expect((await caseFor(l.ids.disputeId))?.evidence_due_by?.getTime()).toBe(d2 * 1000);
+  });
+
+  it('two events with the same timestamp: the later deadline wins', async () => {
+    const l = lifecycle();
+    const now = Math.floor(Date.now() / 1000);
+    const d1 = now + 86_400;
+    const d2 = d1 + 86_400;
+    await deliver([
+      l.created({ createdSec: now, dueBy: d1 }),
+      l.updated({ createdSec: now, dueBy: d2 }),
+    ]);
+    await deliver([l.updated({ createdSec: now, dueBy: d1 })]);
+    expect((await caseFor(l.ids.disputeId))?.evidence_due_by?.getTime()).toBe(d2 * 1000);
   });
 });

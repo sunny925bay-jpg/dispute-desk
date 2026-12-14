@@ -81,13 +81,26 @@ export async function processStripeDisputeEvent(
   let disputeId: number;
   if (existing) {
     disputeId = existing.id;
-    // Stripe may move the deadline (e.g. after an extension). Stale events never get here.
+    // Stripe may move the deadline (e.g. after an extension). Only an event at least as new as
+    // every event already applied to this dispute may change it, so a late, older event can
+    // never move the deadline back (which could make the sweeper expire a case Stripe extended).
+    // Stripe timestamps have 1 s resolution; on a tie, keep the later deadline.
     if (hasUsableDeadline(dueBy) && existing.evidence_due_by?.getTime() !== dueBy.getTime()) {
-      await setActor(client, actor);
-      await client.query('UPDATE disputes SET evidence_due_by = $2 WHERE id = $1', [
-        disputeId,
-        dueBy,
-      ]);
+      const { rows: newest } = await client.query<{ at: Date | null }>(
+        `SELECT max(stripe_created_at) AS at FROM webhook_events
+          WHERE stripe_object_id = $1 AND processed_at IS NOT NULL`,
+        [d.id],
+      );
+      const newestMs = newest[0]?.at?.getTime() ?? -Infinity;
+      const eventMs = event.created * 1000;
+      const later = existing.evidence_due_by === null || dueBy > existing.evidence_due_by;
+      if (eventMs > newestMs || (eventMs === newestMs && later)) {
+        await setActor(client, actor);
+        await client.query('UPDATE disputes SET evidence_due_by = $2 WHERE id = $1', [
+          disputeId,
+          dueBy,
+        ]);
+      }
     }
   } else {
     const fee = resolveReceivedFee(d.balance_transactions, amount.currency, deps.feeDefaults);

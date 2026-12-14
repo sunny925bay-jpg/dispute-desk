@@ -23,8 +23,9 @@ export async function recordStripeEvent(
   return withTransaction(pool, async (client) => {
     const handled = isDisputeEventType(event.type);
     const { rows } = await client.query<{ id: number }>(
-      `INSERT INTO webhook_events (stripe_event_id, type, livemode, api_version, stripe_created_at, payload, processed_at)
-       VALUES ($1, $2, $3, $4, to_timestamp($5), $6, CASE WHEN $7 THEN NULL ELSE now() END)
+      `INSERT INTO webhook_events
+         (stripe_event_id, type, livemode, api_version, stripe_created_at, payload, stripe_object_id, processed_at)
+       VALUES ($1, $2, $3, $4, to_timestamp($5), $6, $8, CASE WHEN $7 THEN NULL ELSE now() END)
        ON CONFLICT (stripe_event_id) DO NOTHING
        RETURNING id`,
       [
@@ -35,6 +36,7 @@ export async function recordStripeEvent(
         event.created,
         payload,
         handled,
+        typeof event.data.object.id === 'string' ? event.data.object.id : null,
       ],
     );
     const id = rows[0]?.id;

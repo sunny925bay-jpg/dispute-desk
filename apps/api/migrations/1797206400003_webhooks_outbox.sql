@@ -20,9 +20,13 @@ CREATE TABLE webhook_events (
   api_version       text,
   stripe_created_at timestamptz NOT NULL,
   payload           jsonb       NOT NULL,
+  -- data.object.id (e.g. dp_...), extracted at intake so per-dispute event ordering is cheap.
+  stripe_object_id  text,
   received_at       timestamptz NOT NULL DEFAULT now(),
   processed_at      timestamptz
 );
+CREATE INDEX webhook_events_object_idx ON webhook_events (stripe_object_id, stripe_created_at)
+  WHERE processed_at IS NOT NULL;
 
 CREATE TABLE outbox (
   id           bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -51,10 +55,10 @@ CREATE FUNCTION webhook_events_before_update() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
   IF (NEW.id, NEW.stripe_event_id, NEW.type, NEW.livemode, NEW.api_version,
-      NEW.stripe_created_at, NEW.payload, NEW.received_at)
+      NEW.stripe_created_at, NEW.payload, NEW.stripe_object_id, NEW.received_at)
      IS DISTINCT FROM
      (OLD.id, OLD.stripe_event_id, OLD.type, OLD.livemode, OLD.api_version,
-      OLD.stripe_created_at, OLD.payload, OLD.received_at) THEN
+      OLD.stripe_created_at, OLD.payload, OLD.stripe_object_id, OLD.received_at) THEN
     RAISE EXCEPTION 'webhook_events rows are immutable except processed_at'
       USING ERRCODE = 'DD003';
   END IF;
