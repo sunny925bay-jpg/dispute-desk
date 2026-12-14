@@ -13,15 +13,20 @@ hand-written SQL statement) cannot commit an unbalanced entry, edit history, ski
 leave the ledger disagreeing with a dispute's state.
 
 ```
-apps/api/migrations/
-  1797206400000_disputes.sql                    disputes, audit log, state machine
-  1797206400001_ledger.sql                      accounts, entries, postings, balance + immutability
-  1797206400002_dispute_ledger_consistency.sql  cross-table check: state <-> ledger
-apps/api/src/
-  db/pg.ts                safe int8 parsing, transactions, actor attribution
-  ledger/entries.ts       pure builders for each lifecycle entry (no fee amounts inside)
-  ledger/repository.ts    insert entries, read countered fee, trial balance
-  disputes/lifecycle.ts   open a dispute / apply a transition + its entry in one transaction
+apps/api/
+  migrations/                 SQL: disputes + state machine, ledger, state/ledger consistency,
+                              webhook_events + outbox, admin users + sessions
+  src/db/                     pool (safe int8), transactions, snapshot reads, actor, migrations
+  src/ledger/                 entry builders (pure), repository, fee resolution
+  src/disputes/               state machine, lifecycle, Stripe event processing, queries, actions
+  src/stripe/                 signature, event schemas, THE status mapping, fixtures, sender
+  src/webhooks/, src/outbox/  intake (idempotent) and the SKIP LOCKED worker
+  src/sweeper/                deadline sweeper
+  src/http/, src/auth/        routes, errors, auth, CSRF, cookies, health/readiness
+  src/bench/, src/scripts/    benchmarks; admin, seed, simulator, e2e server
+apps/web/src/                 React app (api client, pages, components, lib/money & amount)
+apps/web/e2e/                 Playwright + axe
+scripts/                      demo, audit, screenshots
 ```
 
 ## Data model

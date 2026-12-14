@@ -90,5 +90,10 @@ npm run lint           # eslint, zero warnings
 npm run typecheck      # tsc in every workspace
 npm test               # vitest in every workspace
 npm run format         # prettier
-docker compose up -d postgres
+npm run coverage -w @dispute-desk/api   # with thresholds (set after measuring)
+npm run e2e -w @dispute-desk/web        # Playwright + axe on the real stack
+npm run bench:intake -w @dispute-desk/api && npm run bench:replay -w @dispute-desk/api
+npm run audit          # hard-rule audit (identity, secrets, floats, raw benchmark output)
+npm run demo           # local demo: API + worker + sweeper + seed + web
+docker compose up -d --wait postgres
 ```

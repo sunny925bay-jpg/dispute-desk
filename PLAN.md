@@ -93,12 +93,12 @@ npm run format:check && npm run lint && npm run typecheck && npm test && npm run
 | 6.5 | DEPLOY.md exact steps for Neon + Render + Vercel + Stripe, least-privilege DB role                                           | `docs/DEPLOY.md`, `docs/sql/app-role.sql`, `test/integration/app-role.test.ts` | ✅                                                            |
 | 6.6 | Deployed demo live                                                                                                           | needs Neon/Render logins                                                       | 🔒                                                            |
 
-## Phase 7: benchmarks, docs, audit ⏳
+## Phase 7: benchmarks, docs, audit ✅
 
-| #   | Criterion                                                                            | Command / test                          | Status |
-| --- | ------------------------------------------------------------------------------------ | --------------------------------------- | ------ |
-| 7.1 | Webhook intake p50/p99 latency + throughput measured, raw output recorded            | `npm run bench:intake`                  | ⏳     |
-| 7.2 | Duplicate rejection count under replay measured                                      | `npm run bench:replay`                  | ⏳     |
-| 7.3 | Coverage measured; CI threshold set just below the measured value                    | `npm run coverage -w @dispute-desk/api` | ⏳     |
-| 7.4 | README: pitch, diagram, ≤5-command quickstart (verified from a clean clone), limits  | clean-clone script run                  | ⏳     |
-| 7.5 | Final audit against SPEC.md hard rules (no fabricated numbers, no secrets, identity) | audit script + review                   | ⏳     |
+| #   | Criterion                                                                                                                | Command / test                                                                       | Status |
+| --- | ------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------ | ------ |
+| 7.1 | Webhook intake p50/p99 latency + throughput measured (3 runs), raw output recorded                                       | `npm run bench:intake -w @dispute-desk/api` → docs/BENCHMARKS.md §1                  | ✅     |
+| 7.2 | Duplicate rejection under replay measured (3 runs × 1000)                                                                | `npm run bench:replay -w @dispute-desk/api` → §2                                     | ✅     |
+| 7.3 | Coverage measured; CI threshold set just below it                                                                        | `npm run coverage -w @dispute-desk/api` (thresholds in vitest.config.ts) → §Coverage | ✅     |
+| 7.4 | README: pitch, badge, screenshots, diagram, 5-command quickstart verified from a fresh clone on a fresh database, limits | fresh clone + `npm run demo` (docs/walkthroughs/phase-7.md)                          | ✅     |
+| 7.5 | Final audit against SPEC.md hard rules (identity, secrets, floats, raw numbers), shown to fail on a planted violation    | `npm run audit`                                                                      | ✅     |
