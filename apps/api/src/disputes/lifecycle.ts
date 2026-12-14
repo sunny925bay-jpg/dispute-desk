@@ -8,7 +8,9 @@ import {
 import { counteredFeeExpensed, insertJournalEntry } from '../ledger/repository.js';
 import type { DisputeMoney } from '../ledger/types.js';
 
-export type DisputeStatus = 'opened' | 'evidence_due' | 'submitted' | 'won' | 'lost' | 'expired';
+import type { DisputeStatus } from './state-machine.js';
+
+export type { DisputeStatus };
 
 export interface NewDispute {
   stripeDisputeId: string;
