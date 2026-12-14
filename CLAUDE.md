@@ -71,7 +71,7 @@ docs/      ARCHITECTURE.md, DECISIONS.md, BENCHMARKS.md, DEPLOY.md
   `-- Down Migration`), timestamp-prefixed, each with a working down migration.
 - Create pools/clients only via `createPool` / `connectClient` in `src/db/pg.ts` (registers the
   safe int8 parser). Every transaction that changes a dispute calls `setActor` first.
-- Schema errors use custom SQLSTATEs `DD001`–`DD005` (see ARCHITECTURE.md, "Errors").
+- Schema errors use custom SQLSTATEs `DD001`–`DD006` (see ARCHITECTURE.md, "Errors").
 
 ## Testing rules
 
