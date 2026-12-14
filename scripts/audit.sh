@@ -8,7 +8,7 @@ bad() { printf '  FAIL  %s\n' "$1"; fail=1; }
 NOREPLY='229214724+sunny925bay-jpg@users.noreply.github.com'
 
 echo "Identity"
-emails=$(git grep -hoE '[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}' -- . ':!package-lock.json' ':!docs/SPEC.md' | sort -u | grep -vxF "$NOREPLY" || true)
+emails=$(git grep -hoE '[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}' -- . ':!package-lock.json' | sort -u | grep -vxF "$NOREPLY" || true)
 [ -z "$emails" ] && ok "no email in tracked files except the noreply address" || bad "other emails found: $emails"
 authors=$(git log --all --format='%an <%ae>%n%cn <%ce>' | sort -u)
 [ "$authors" = "Sunny Anand <$NOREPLY>" ] && ok "every commit authored and committed as Sunny Anand <noreply>" || bad "unexpected authors: $authors"
