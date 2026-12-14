@@ -189,3 +189,37 @@ the schema readable. **From the first deployment on, migrations are append-only.
 **Tests changed.** None of the existing tests were weakened or removed. One test name was
 reworded ("any interleaving" became "any sequential ordering"), because it never ran
 transactions concurrently.
+
+---
+
+## ADR-009: What `opened` vs `evidence_due` mean, and how Stripe statuses map onto them
+
+**Status:** accepted (phase 2). Decided autonomously; the spec does not define when a case
+leaves `opened`.
+
+**Context.** Stripe has a single `needs_response` status, but our state machine has two
+pre-submission states. Stripe events can also arrive late, be replayed, or arrive out of order.
+
+**Decision.**
+
+- `opened` means "the case exists but Stripe has given no evidence deadline".
+- `evidence_due` means "a deadline (`evidence_details.due_by`) is known".
+- Stripe `lost` maps to `lost` only if evidence was submitted (our state, or
+  `submission_count > 0`); otherwise it maps to `expired` (ADR-003).
+- Events only ever move a case **forward** along the shortest legal path. Stale events are
+  ignored.
+- Unknown statuses are ignored and logged rather than failing, so a new Stripe status cannot
+  wedge the outbox.
+- Missing fee data with no configured default fails loudly instead of recording a zero fee.
+
+**Consequences.**
+
+- Most real disputes arrive with a `due_by`, so they pass through `opened` into `evidence_due`
+  in the same transaction. The timeline shows both steps.
+- Walking intermediate steps for a skipped event (`evidence_due` straight to Stripe `won`)
+  posts the countered fee and returns it in the same processing run, which keeps the ledger
+  identical to having seen every event.
+- When an agent marks evidence submitted in our app, there is no Stripe payload, so the
+  countered fee comes from the configured default. Stripe's later `under_review` is then a
+  no-op, and its fee details are not used to correct it. This is a known limitation;
+  reconciliation is out of scope.

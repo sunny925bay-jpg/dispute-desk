@@ -92,6 +92,48 @@ Enforced in the database:
 - Requesting the current status again is a no-op in `transitionDispute` (nothing is written),
   so replayed events cannot double-post.
 
+### Stripe status mapping
+
+`mapStripeDisputeStatus()` in `src/stripe/dispute-status.ts` is the **one** mapping from Stripe
+dispute statuses to our states (ADR-009):
+
+| Stripe `status`                                | Target state        |
+| ---------------------------------------------- | ------------------- |
+| `needs_response`, no `evidence_details.due_by` | `opened`            |
+| `needs_response`, with `due_by`                | `evidence_due`      |
+| `under_review`                                 | `submitted`         |
+| `won`                                          | `won`               |
+| `lost`, evidence was submitted                 | `lost`              |
+| `lost`, no evidence ever submitted             | `expired` (ADR-003) |
+| `warning_*` (inquiries)                        | ignored (ADR-004)   |
+| anything else                                  | ignored and logged  |
+
+"Evidence was submitted" means the case is already `submitted` (or `lost`), or Stripe reports
+`evidence_details.submission_count > 0`.
+
+`planFromStripe()` turns a target into the shortest sequence of **legal forward steps** from
+the case's current state (`pathBetween()`, breadth-first search). If the target is behind the current state, the event is
+stale (late, replayed or out of order) and is ignored. A case is therefore never moved backwards,
+and a Stripe `won` that arrives for a case still in `evidence_due` walks
+`evidence_due -> submitted -> won`, posting the countered fee and then returning it, exactly as
+if each event had arrived.
+
+### Fee amounts
+
+`src/ledger/fees.ts` resolves each fee and reports its source (`stripe_payload` or
+`configured_default`):
+
+- **Received fee:** the `fee` of the dispute's first balance transaction, if it is a
+  non-negative safe integer in the dispute's currency.
+- **Countered fee:** a `fee_details` item whose description mentions "counter", in the
+  dispute's currency.
+- **Otherwise:** `DISPUTE_FEE_DEFAULTS[currency]`. If there is no default for the currency,
+  processing **fails loudly** (the outbox retries and then dead-letters the event) rather than
+  recording a zero fee.
+
+A balance transaction in a different (settlement) currency is never used, because this ledger
+does not model FX. **Unverified:** real test-mode payload contents (ADR-002).
+
 ### Audit trail
 
 Every insert, status change and change to `reason` or `evidence_due_by` (the deadline decides

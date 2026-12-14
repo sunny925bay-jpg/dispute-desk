@@ -33,16 +33,16 @@ npm run format:check && npm run lint && npm run typecheck && npm test && npm run
 | 1.9  | Every phase 1 review finding has a test that failed on the old schema and passes now | `test/integration/dispute-ledger-attacks.test.ts`                              | ✅     |
 | 1.10 | Property holds under real concurrency (parallel transactions on the same disputes)   | `test/integration/ledger-property.test.ts`                                     | ✅     |
 
-## Phase 2: domain layer ⏳
+## Phase 2: domain layer ✅
 
 | #   | Criterion                                                                        | Command / test                                  | Status |
 | --- | -------------------------------------------------------------------------------- | ----------------------------------------------- | ------ |
-| 2.1 | TS state machine: every one of 36 pairs tested (legal + illegal)                 | `test/unit/state-machine.test.ts`               | ⏳     |
-| 2.2 | TS state machine agrees with `dispute_transition_allowed()` on all 36 pairs      | `test/integration/state-machine-parity.test.ts` | ⏳     |
-| 2.3 | One documented Stripe status mapping; every Stripe status × every local state    | `test/unit/stripe-mapping.test.ts`              | ⏳     |
-| 2.4 | Property: random Stripe status sequences never yield an illegal state/transition | `test/unit/stripe-mapping.test.ts` (fast-check) | ⏳     |
-| 2.5 | Money helpers: integer-only, same-currency arithmetic, display formatting        | `test/unit/money.test.ts`                       | ⏳     |
-| 2.6 | Fee resolution: payload fee details first, else per-currency config; flagged     | `test/unit/fees.test.ts`                        | ⏳     |
+| 2.1 | TS state machine: every one of 36 pairs tested (legal + illegal)                 | `test/unit/state-machine.test.ts`               | ✅     |
+| 2.2 | TS state machine agrees with `dispute_transition_allowed()` on all 36 pairs      | `test/integration/state-machine-parity.test.ts` | ✅     |
+| 2.3 | One documented Stripe status mapping; every Stripe status × every local state    | `test/unit/stripe-mapping.test.ts`              | ✅     |
+| 2.4 | Property: random Stripe status sequences never yield an illegal state/transition | `test/unit/stripe-mapping.test.ts` (fast-check) | ✅     |
+| 2.5 | Money helpers: integer-only, same-currency arithmetic, display formatting        | `test/unit/money.test.ts`                       | ✅     |
+| 2.6 | Fee resolution: payload fee details first, else per-currency config; flagged     | `test/unit/fees.test.ts`                        | ✅     |
 
 ## Phase 3: webhook intake, outbox, worker ⏳
 
