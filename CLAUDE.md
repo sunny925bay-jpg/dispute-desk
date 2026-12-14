@@ -1,0 +1,82 @@
+# CLAUDE.md: Dispute Desk conventions
+
+These rules persist across sessions. Read them before changing anything.
+
+## What this is
+
+A payments dispute (chargeback) case manager. Stripe **test-mode** webhooks create dispute
+cases; each case moves through a strict state machine; every money movement is recorded in a
+double-entry ledger in PostgreSQL; a support agent works cases in a React web app.
+
+Portfolio project: correctness, tests and honesty over feature count.
+
+## Hard rules
+
+1. **Never fabricate numbers.** Any metric (latency, throughput, coverage, test counts,
+   duplicate rejection) must come from a command that was actually run. Record it in
+   `docs/BENCHMARKS.md` with the command, machine, date and raw output. Unmeasured = unclaimed.
+2. **Money is integer minor units (cents) plus an ISO 4217 currency code.** Never floats.
+   In SQL: `bigint` + `char(3)`. In TS: `number` checked with `Number.isSafeInteger` (or
+   `bigint` where needed). `parseFloat` is banned by lint.
+3. **Stripe test mode only.** Never read or commit real secrets. `.env` is gitignored;
+   keep `.env.example` up to date. Never ask the user to paste keys into chat.
+4. **Tests are written with the code, not after.** A phase is not done until its tests pass.
+5. **Small conventional commits:** `feat:`, `fix:`, `test:`, `docs:`, `chore:`, `refactor:`,
+   `ci:`. Never squash a phase into one commit. Keep the `Co-Authored-By: Claude` trailer.
+6. **After each phase:** run `npm run lint`, `npm run typecheck`, `npm test`, report
+   (built / passed / next / decisions), and **stop for approval**.
+7. **Ambiguity or a meaningful tradeoff → ask one short question** instead of guessing.
+8. `main` stays green. Work on a branch; open one PR per phase.
+
+## Git identity
+
+- Author: `Sunny Anand <229214724+sunny925bay-jpg@users.noreply.github.com>`.
+  Use no other email anywhere: git config, package.json, docs.
+
+## Stack (do not add major dependencies without asking)
+
+- TypeScript everywhere, `strict` (+ `noUncheckedIndexedAccess`, `exactOptionalPropertyTypes`).
+- Backend: Node 22, Fastify, Zod, `pg` (raw SQL, **no ORM**), node-pg-migrate (SQL migrations).
+- Frontend: React + Vite, React Router, TanStack Query, plain CSS modules (no UI kit).
+- DB: PostgreSQL 16.
+- Tests: Vitest, fast-check, real Postgres via `DATABASE_URL` (docker-compose locally,
+  service container in CI), Playwright + @axe-core/playwright. **No Testcontainers.**
+- Infra: Docker, docker-compose, GitHub Actions. Deploy: Neon, Render, Render static/Vercel.
+- TypeScript is pinned to `~6.0` because typescript-eslint does not yet support TS 7.
+
+## Layout
+
+```
+apps/api   Fastify API, workers, migrations, integration tests
+apps/web   React app
+docs/      ARCHITECTURE.md, DECISIONS.md, BENCHMARKS.md, DEPLOY.md
+```
+
+## Database rules
+
+- Invariants live **in the database**, not only in app code: ledger balance (deferred
+  constraint trigger), immutable postings (triggers), legal state transitions (trigger).
+- Ledger corrections are new reversing entries. Never UPDATE/DELETE postings.
+- All SQL is parameterized. No string-concatenated SQL with user input.
+- Multi-statement business operations run in one transaction.
+- Workers claim with `FOR UPDATE SKIP LOCKED`; must be safe with N instances.
+
+## Testing rules
+
+- Each integration test file gets its **own throwaway database** cloned from a migrated
+  template database (not just a schema), so triggers, enums and search_path behave as in prod.
+- Concurrency tests use **real, separate connections** (not one client).
+- Unit tests for pure logic; fast-check property tests for ledger and state machine;
+  integration tests for every DB-enforced invariant.
+- Coverage threshold in CI is set only after measuring real coverage.
+
+## Commands
+
+```bash
+npm ci                 # install
+npm run lint           # eslint, zero warnings
+npm run typecheck      # tsc in every workspace
+npm test               # vitest in every workspace
+npm run format         # prettier
+docker compose up -d postgres
+```
