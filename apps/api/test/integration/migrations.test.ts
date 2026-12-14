@@ -16,12 +16,14 @@ describe('migrations', () => {
   it('roll all the way down and back up cleanly', async () => {
     const before = await tables();
     expect(before).toEqual([
+      'admin_users',
       'dispute_events',
       'disputes',
       'journal_entries',
       'ledger_accounts',
       'outbox',
       'postings',
+      'sessions',
       'trial_balance',
       'webhook_events',
     ]);
@@ -36,6 +38,6 @@ describe('migrations', () => {
     const { rows } = await db.pool.query<{ n: number }>(
       'SELECT count(*)::bigint AS n FROM pgmigrations',
     );
-    expect(rows[0]?.n).toBe(4);
+    expect(rows[0]?.n).toBe(5);
   });
 });
