@@ -53,7 +53,7 @@ npm ci
 ```
 
 ```bash
-docker compose up -d postgres
+docker compose up -d --wait postgres
 ```
 
 ```bash
@@ -125,7 +125,7 @@ webhooks.
 ## Tests
 
 ```bash
-docker compose up -d postgres && cp -n .env.example .env
+docker compose up -d --wait postgres && cp -n .env.example .env
 npm test                         # api unit + integration (real Postgres), web unit
 npm run coverage -w @dispute-desk/api
 npm run e2e -w @dispute-desk/web # Playwright + axe against the real stack (own e2e database)

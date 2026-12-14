@@ -35,6 +35,35 @@ const run = (args) => {
   }
 };
 
+step('Waiting for Postgres to accept connections');
+{
+  // `docker compose up -d` returns before Postgres is ready, and a brand-new Postgres restarts
+  // once during first-time initialisation. Wait until a real query succeeds twice in a row.
+  const { default: pg } = await import('pg');
+  const url = (await import('node:fs'))
+    .readFileSync('.env', 'utf8')
+    .match(/^DATABASE_URL=(.*)$/m)?.[1];
+  let okInARow = 0;
+  for (let i = 0; i < 120 && okInARow < 2; i++) {
+    const c = new pg.Client({ connectionString: url });
+    c.on('error', () => undefined);
+    try {
+      await c.connect();
+      await c.query('SELECT 1');
+      okInARow += 1;
+    } catch {
+      okInARow = 0;
+    } finally {
+      await c.end().catch(() => undefined);
+    }
+    await new Promise((r) => setTimeout(r, 500));
+  }
+  if (okInARow < 2) {
+    console.error('Postgres is not reachable. Run: docker compose up -d --wait postgres');
+    process.exit(1);
+  }
+}
+
 step('Building the API');
 run(['run', 'build', '-w', '@dispute-desk/api']);
 
