@@ -59,7 +59,8 @@ export const scenarioArb: fc.Arbitrary<DisputeScenario> = fc.record({
   counteredFeeCents: fc.oneof(fc.constant(0), fc.integer({ min: 1, max: 100_00 })),
 });
 
-export type Balances = Record<AccountCode, number>;
+/** Lifecycle-only model: refunds are covered by their own tests. */
+export type Balances = Record<Exclude<AccountCode, 'customer_refunds'>, number>;
 
 /** Expected per-account net (debit positive) for one dispute that has reached `status`. */
 export function expectedBalances(s: DisputeScenario, visited: readonly DisputeStatus[]): Balances {

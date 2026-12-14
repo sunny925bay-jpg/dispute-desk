@@ -25,13 +25,15 @@ INSERT INTO ledger_accounts (code, name, type) VALUES
   ('merchant_balance',    'Merchant balance at Stripe',            'asset'),
   ('disputed_funds_held', 'Disputed funds held pending outcome',   'asset'),
   ('dispute_fees',        'Dispute fees (received and countered)', 'expense'),
-  ('dispute_losses',      'Disputed funds written off',            'expense');
+  ('dispute_losses',      'Disputed funds written off',            'expense'),
+  ('customer_refunds',    'Partial refunds issued to cardholders',  'expense');
 
 CREATE TYPE journal_entry_kind AS ENUM (
   'dispute_opened',      -- hold disputed funds + expense the received fee
   'evidence_submitted',  -- expense the countered fee
   'dispute_won',         -- release held funds + reverse the countered fee
   'funds_written_off',   -- write off held funds (lost or expired)
+  'partial_refund',      -- refund part of the disputed amount to the cardholder (ADR-015)
   'adjustment',          -- manual entry not tied to a dispute
   'reversal'             -- exact negation of an earlier entry (corrections)
 );
@@ -85,11 +87,20 @@ CREATE INDEX postings_account_idx ON postings (account_id, currency);
 -- with a status UPDATE; without this lock, two READ COMMITTED transactions (one adding an entry,
 -- one changing the status) could each pass their deferred consistency check against a snapshot
 -- missing the other's rows and both commit an inconsistent result (write skew).
+--
+-- A partial refund is refused once the dispute is lost or expired: the cardholder already has
+-- the disputed funds back through the chargeback, so a refund would pay them twice.
 CREATE FUNCTION journal_entries_before_insert() RETURNS trigger
 LANGUAGE plpgsql AS $$
+DECLARE
+  st dispute_status;
 BEGIN
   IF NEW.dispute_id IS NOT NULL THEN
-    PERFORM 1 FROM disputes WHERE id = NEW.dispute_id FOR NO KEY UPDATE;
+    SELECT status INTO st FROM disputes WHERE id = NEW.dispute_id FOR NO KEY UPDATE;
+    IF NEW.kind = 'partial_refund' AND st IN ('lost', 'expired') THEN
+      RAISE EXCEPTION 'dispute % is %: refunds are not allowed', NEW.dispute_id, st
+        USING ERRCODE = 'DD006';
+    END IF;
   END IF;
   NEW.created_xid := pg_current_xact_id();
   NEW.created_at  := now();

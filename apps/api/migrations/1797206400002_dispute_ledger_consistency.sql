@@ -18,6 +18,7 @@
 --   evidence_submitted  fees +, merchant -
 --   dispute_won         held -amount (exactly), fees -, merchant +
 --   funds_written_off   held -amount (exactly), losses +amount (exactly)
+--   partial_refund      customer_refunds +, merchant -   (any number; total <= amount_cents)
 --   reversal            never on a dispute (only adjustments can be reversed)
 --
 -- Money checks:
@@ -44,6 +45,7 @@ DECLARE
   fees_account     smallint := (SELECT id FROM ledger_accounts WHERE code = 'dispute_fees');
   held_account     smallint := (SELECT id FROM ledger_accounts WHERE code = 'disputed_funds_held');
   bad              record;
+  refunded         numeric;
 BEGIN
   SELECT * INTO d FROM disputes WHERE id = p_dispute_id;
 
@@ -89,6 +91,8 @@ BEGIN
                                            OR (a.code = 'merchant_balance' AND p.amount_cents > 0)))
        OR (j.kind = 'funds_written_off'  AND ((a.code = 'disputed_funds_held' AND p.amount_cents < 0)
                                            OR (a.code = 'dispute_losses' AND p.amount_cents > 0)))
+       OR (j.kind = 'partial_refund'     AND ((a.code = 'customer_refunds' AND p.amount_cents > 0)
+                                           OR (a.code = 'merchant_balance' AND p.amount_cents < 0)))
      )
    LIMIT 1;
   IF FOUND THEN
@@ -126,8 +130,20 @@ BEGIN
       USING ERRCODE = 'DD004';
   END IF;
 
+  -- Refunds can never exceed the disputed amount in total ("remaining refundable amount").
+  -- Concurrent refunds serialize on the dispute row lock taken by journal_entries_before_insert,
+  -- so the second one's check sees the first one's committed postings.
+  SELECT coalesce(sum(p.amount_cents), 0) INTO refunded
+    FROM postings p JOIN journal_entries j ON j.id = p.journal_entry_id
+    JOIN ledger_accounts a ON a.id = p.account_id
+   WHERE j.dispute_id = p_dispute_id AND a.code = 'customer_refunds';
+  IF refunded > d.amount_cents THEN
+    RAISE EXCEPTION 'dispute %: refunds total % exceed the disputed amount %', p_dispute_id, refunded, d.amount_cents
+      USING ERRCODE = 'DD006';
+  END IF;
+
   IF EXISTS (SELECT 1 FROM journal_entries WHERE dispute_id = p_dispute_id AND kind NOT IN
-             ('dispute_opened', 'evidence_submitted', 'dispute_won', 'funds_written_off')) THEN
+             ('dispute_opened', 'evidence_submitted', 'dispute_won', 'funds_written_off', 'partial_refund')) THEN
     RAISE EXCEPTION 'dispute % has a journal entry of a kind that cannot belong to a dispute', p_dispute_id
       USING ERRCODE = 'DD004';
   END IF;

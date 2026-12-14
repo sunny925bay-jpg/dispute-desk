@@ -9,6 +9,7 @@
 --   DD003  attempt to modify an immutable row or column
 --   DD004  ledger inconsistent with dispute state
 --   DD005  no actor set for an audited change
+--   DD006  refund not allowed or exceeds the remaining refundable amount
 -- ---------------------------------------------------------------------------------------------
 
 CREATE TYPE dispute_status AS ENUM ('opened', 'evidence_due', 'submitted', 'won', 'lost', 'expired');

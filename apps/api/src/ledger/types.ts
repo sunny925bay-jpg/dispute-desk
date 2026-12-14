@@ -4,6 +4,7 @@ export const ACCOUNT = {
   disputedFundsHeld: 'disputed_funds_held',
   disputeFees: 'dispute_fees',
   disputeLosses: 'dispute_losses',
+  customerRefunds: 'customer_refunds',
 } as const;
 
 export type AccountCode = (typeof ACCOUNT)[keyof typeof ACCOUNT];
@@ -13,6 +14,7 @@ export type JournalEntryKind =
   | 'evidence_submitted'
   | 'dispute_won'
   | 'funds_written_off'
+  | 'partial_refund'
   | 'adjustment'
   | 'reversal';
 

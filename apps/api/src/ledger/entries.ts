@@ -121,6 +121,28 @@ export function fundsWrittenOffEntry(d: DisputeMoney): JournalEntryDraft {
   };
 }
 
+/**
+ * Partial refund to the cardholder (ADR-015): expense it and pay it out of the merchant balance.
+ * Held funds are untouched; the dispute's own outcome still settles them.
+ */
+export function partialRefundEntry(
+  d: DisputeMoney,
+  refundCents: number,
+  note: string,
+): JournalEntryDraft {
+  validateDispute(d);
+  assertCents(refundCents, 'refund', { positive: true });
+  if (refundCents > d.amountCents) {
+    throw new RangeError(`refund ${refundCents} exceeds the disputed amount ${d.amountCents}`);
+  }
+  return {
+    kind: 'partial_refund',
+    disputeId: d.id,
+    description: `Partial refund to cardholder: ${note}`,
+    postings: transfer(ACCOUNT.customerRefunds, ACCOUNT.merchantBalance, d.currency, refundCents),
+  };
+}
+
 /** Throws unless every currency in the entry sums to zero and there are at least two postings. */
 export function assertBalanced(entry: JournalEntryDraft): void {
   if (entry.postings.length < 2) {
