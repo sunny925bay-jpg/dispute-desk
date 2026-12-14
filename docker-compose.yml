@@ -42,7 +42,9 @@ services:
       TRUST_PROXY_HOPS: '1' # behind the web container's nginx
       SHUTDOWN_DRAIN_MS: '0'
     ports:
-      - '${PORT:-3000}:3000'
+      # Bound to localhost: the API trusts one proxy hop (nginx), so it must not be reachable
+      # from elsewhere with a forged X-Forwarded-For.
+      - '127.0.0.1:${PORT:-3000}:3000'
     stop_grace_period: 30s
 
   web:
@@ -55,7 +57,8 @@ services:
         NODE_IMAGE: ${NODE_IMAGE:-node:22-bookworm-slim}
         NGINX_IMAGE: ${NGINX_IMAGE:-nginxinc/nginx-unprivileged:1.27-alpine}
     depends_on:
-      - api
+      api:
+        condition: service_healthy
     environment:
       API_UPSTREAM: http://api:3000
     ports:
