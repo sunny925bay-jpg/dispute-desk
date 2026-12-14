@@ -1,5 +1,8 @@
 #!/usr/bin/env bash
 # Final audit against the hard rules in docs/SPEC.md and CLAUDE.md. Exits non-zero on failure.
+# Pattern-based: it catches the common violations, not every possible one. In particular, the
+# "Numbers" check only confirms BENCHMARKS.md carries raw output; whether every number in the
+# docs is backed by a recorded run is checked by review, not by this script.
 #   npm run audit
 set -u
 fail=0
@@ -26,7 +29,7 @@ realish=$(git grep -nE '(sk_test_|whsec_)[A-Za-z0-9]{24,}' -- . ':!**/*.test.ts'
 [ -z "$realish" ] && ok "no realistic-looking Stripe test keys or signing secrets (only placeholders)" || bad "check these: $realish"
 
 echo "Money"
-floats=$(git grep -nE 'parseFloat|toFixed\(|Math\.round\([^)]*cents|/ ?100\b' -- 'apps/*/src/**' || true)
+floats=$(git grep -nE 'parseFloat|toFixed\(|Math\.round\([^)]*cents|/ ?100(\.0)?\b|\* ?100(\.0)?\b' -- 'apps/*/src/**' || true)
 [ -z "$floats" ] && ok "no float parsing/rounding of money in application code" || bad "suspicious float use: $floats"
 git grep -qE 'amount_cents +(real|double|numeric|float)' -- 'apps/api/migrations' && bad "non-integer money column" || ok "money columns are bigint"
 

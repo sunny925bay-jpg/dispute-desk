@@ -67,6 +67,7 @@ services:
   # Forwards Stripe TEST-MODE webhooks to the API. Needs STRIPE_API_KEY (sk_test_...) in your
   # local .env. Never commit it. Copy the whsec_... it prints into STRIPE_WEBHOOK_SECRET.
   stripe-cli:
+    # Unpinned for local convenience; pin a version tag if you depend on this in CI.
     image: stripe/stripe-cli:latest
     profiles: ['stripe']
     command: >-

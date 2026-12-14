@@ -33,7 +33,9 @@ Portfolio project: correctness, tests and honesty over feature count.
    Never weaken, skip or delete a test to make it pass. Three failed attempts at the same
    problem → write `BLOCKED.md` and stop.
 7. **Ambiguity or a meaningful tradeoff → ask one short question** instead of guessing.
-8. `main` stays green. Work on a branch; open one PR per phase.
+8. `main` stays green. Work on a branch per phase, each branched from the previous one. Until
+   push access exists: no merges and no PRs; bundle all branches instead (SPEC decision 1).
+   Once pushed, open one PR per phase.
 
 ## Git identity
 
