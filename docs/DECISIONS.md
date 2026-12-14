@@ -270,3 +270,73 @@ Nothing was weakened or removed.
 **Source caveat.** The currency lists follow Stripe's documentation as known to the author.
 They have not been re-checked against the live page from this environment, because
 docs.stripe.com is not reachable from here.
+
+---
+
+## ADR-011: Transactional outbox between webhook intake and processing
+
+**Status:** accepted (phase 3)
+
+**Context.** Stripe needs a fast 2xx, delivers at least once, and retries on failure.
+Processing a dispute (state changes plus ledger entries) can fail for reasons that have
+nothing to do with the request: a missing fee default, a deferred-constraint violation, a
+database blip. Doing that work inside the request would couple Stripe's retries to our bugs.
+Queueing to an external broker would lose atomicity with the database.
+
+**Decision.** The request does only two things: verify the signature, and in one transaction
+store the event (deduplicated by `stripe_event_id`) and an outbox row. A worker later applies
+the event and marks the row processed **in the same transaction** as its effects.
+
+**Consequences.**
+
+- Intake is idempotent and quick.
+- Processing is exactly-once with respect to the database.
+- Failures are retried with backoff and dead-lettered visibly.
+- No extra infrastructure: the outbox is a table.
+- The cost is a small delay between receipt and effect (the poll interval, 1 s by default),
+  and one more moving part to monitor (dead letters).
+
+---
+
+## ADR-012: `FOR UPDATE SKIP LOCKED` for the worker (and the sweeper)
+
+**Status:** accepted (phase 3)
+
+**Context.** The worker must be safe with several instances, for example a rolling deploy.
+
+**Decision.** Claim with `SELECT ... FOR UPDATE SKIP LOCKED LIMIT 1` inside the transaction
+that does the work.
+
+**Consequences.**
+
+- A row being processed is invisible to other workers, so they move on instead of queueing
+  behind the lock, and there is no separate "claimed" status to clean up after a crash: the
+  lock dies with the connection.
+- Ordering is best-effort (oldest ready first). The mapping's forward-only planning (ADR-009)
+  makes processing order irrelevant to the final state.
+- Per-dispute serialization uses a transaction-scoped advisory lock on the Stripe dispute id.
+
+---
+
+## ADR-013: Stripe signature verification without the Stripe SDK
+
+**Status:** accepted (phase 3)
+
+**Context.** Verification needs about 30 lines of HMAC code. The SDK is a large dependency,
+the spec asks before adding major dependencies, and the API never calls Stripe outbound.
+
+**Decision.** Implement Stripe's documented scheme in `src/stripe/signature.ts`.
+
+**Verification so far.**
+
+- Tested against an HMAC computed independently with `openssl`.
+- Tested for tampering, timestamps outside the window, and multiple `v1` values.
+- **Not yet verified against a live `stripe listen` session**, which needs test keys
+  (PLAN 3.8).
+
+**Tests changed in phase 3.**
+
+- `env.test.ts`: the config gained required settings (`STRIPE_WEBHOOK_SECRET`), so the
+  expected defaults object was extended. No assertion was removed.
+- `migrations.test.ts`: the expected table list and migration count now include the new
+  migration.

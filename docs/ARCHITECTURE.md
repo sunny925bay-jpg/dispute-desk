@@ -254,17 +254,85 @@ what Stripe actually moved is a possible future improvement.
 
 ## Idempotency and outbox
 
-_Phase 3._
+```mermaid
+sequenceDiagram
+  participant S as Stripe
+  participant API as POST /webhooks/stripe
+  participant DB as Postgres
+  participant W as Outbox worker (N instances)
+  S->>API: event + Stripe-Signature
+  API->>API: verify HMAC over raw body, check timestamp, reject livemode
+  API->>DB: BEGIN; INSERT webhook_events ON CONFLICT (stripe_event_id) DO NOTHING
+  API->>DB: if inserted: INSERT outbox; COMMIT
+  API-->>S: 200 {duplicate: true|false}
+  W->>DB: BEGIN; SELECT ... FROM outbox FOR UPDATE SKIP LOCKED LIMIT 1
+  W->>DB: SAVEPOINT; state transitions + ledger entries; SET CONSTRAINTS ALL IMMEDIATE
+  W->>DB: mark outbox + webhook_event processed; COMMIT
+```
+
+**Intake** (`src/http/webhook-route.ts`, `src/webhooks/intake.ts`):
+
+- The route has its own buffer content-type parser, so the signature is checked against the
+  exact raw bytes.
+- `verifyStripeSignature` implements Stripe's documented scheme: HMAC-SHA256 over
+  `t.rawBody`, any matching `v1` accepted, timing-safe comparison, and a 300 s window either
+  side of now.
+- The verified event is stored with `INSERT ... ON CONFLICT (stripe_event_id) DO NOTHING`. The
+  outbox row is written **in the same transaction**, and only if the insert happened.
+- New and duplicate deliveries both return **200**, so Stripe stops retrying a replay.
+- Live-mode events are rejected (400), and a `CHECK (livemode = false)` makes them impossible
+  to store anyway.
+- Non-dispute event types are stored for audit and marked processed, with no outbox row.
+
+**Worker** (`src/outbox/worker.ts`):
+
+- `processOne` claims the oldest ready row with `FOR UPDATE SKIP LOCKED`.
+- It runs the handler and marks the row processed **in the same transaction**. A row is
+  therefore processed exactly once: either all of its effects commit together with
+  `processed_at`, or none do and the row is retried.
+- The handler runs inside a `SAVEPOINT` and ends with `SET CONSTRAINTS ALL IMMEDIATE`, so
+  deferred ledger checks fire inside the savepoint, where a failure can be caught. On failure
+  the worker rolls back to the savepoint, keeps the row lock, and records `attempts`,
+  `last_error` and the next `available_at`. Backoff is 1 s, 2 s, 4 s … capped at 5 minutes.
+  The row is dead-lettered (`dead_at`) after `OUTBOX_MAX_ATTEMPTS`, or immediately for a
+  permanent error: a malformed payload, an unsupported currency, or a Stripe conflict
+  (ADR-010).
+
+**Processing one Stripe event** (`src/disputes/process-stripe-event.ts`):
+
+1. Parse the dispute with Zod.
+2. Take a transaction-level advisory lock on the Stripe dispute id, so two workers holding two
+   events for the same dispute serialize.
+3. Lock the case row.
+4. Plan from the mapping (ADR-009/010).
+5. Create the case if needed, with the received fee from the payload or the configured default.
+6. Walk the planned steps, posting each step's entry. Each fee entry's description records the
+   fee's source.
 
 ## Concurrency model
 
-_Phase 3–4._ Built so far: `transitionDispute` locks the dispute row (`SELECT ... FOR UPDATE`)
-before deciding, so concurrent writers serialize per dispute, and the unique indexes above are
-the backstop.
+| Race                                             | Defence                                                                                     | Test                                                       |
+| ------------------------------------------------ | ------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
+| Same webhook delivered many times at once        | `UNIQUE (stripe_event_id)` + `ON CONFLICT DO NOTHING`; outbox written only by the winner    | `webhook-concurrency.test.ts` (N = 100, real HTTP)         |
+| Many workers                                     | `FOR UPDATE SKIP LOCKED`: each row claimed by one worker; others skip it instead of waiting | `outbox-worker.test.ts` (4 workers, 60 rows)               |
+| Two events for the same new dispute, two workers | `pg_advisory_xact_lock(hashtextextended(stripe_dispute_id))`                                | `event-processing.test.ts`                                 |
+| Status change vs. ledger entry (raw SQL)         | Entry insert locks the dispute row (`FOR NO KEY UPDATE`)                                    | `dispute-ledger-attacks.test.ts`                           |
+| Two writers settling one dispute                 | `transitionDispute` locks the row; unique settlement index as backstop                      | `dispute-ledger-consistency.test.ts`                       |
+| Sweeper vs. late Stripe `lost`                   | `expired -> lost` illegal; mapping makes it a no-op; write-off unique                       | `event-processing.test.ts` (phase 4 adds the real sweeper) |
 
 ## Failure modes
 
-_Phase 3–4._
+| Failure                                                  | What happens                                                                                                                                                   |
+| -------------------------------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Bad/missing signature, stale timestamp                   | 400, nothing stored; Stripe retries (and keeps failing) until the secret is fixed                                                                              |
+| DB error during intake                                   | 500; the transaction rolls back, so neither the event nor its outbox row is kept; Stripe retries later, and the retry is _not_ treated as a duplicate (tested) |
+| Worker crashes mid-row                                   | The transaction dies with the connection; the row lock is released; another worker processes it (tested with `pg_terminate_backend`)                           |
+| Handler throws / deferred ledger check fails             | Rolled back to the savepoint; attempt recorded with error and backoff (tested)                                                                                 |
+| Malformed payload, unsupported currency, Stripe conflict | Dead-lettered on the first attempt with the reason; the case is untouched (tested)                                                                             |
+| Missing fee default for a currency                       | Retried with backoff (an operator can add the default), dead-lettered after max attempts (tested)                                                              |
+| `COMMIT` itself fails after a successful handler         | The row is retried without counting an attempt. Rare, because constraints were already checked immediately. Known limitation                                   |
+| Idle DB connection dies (restart/failover)               | The pool logs it and drops the connection; the process does not crash (tested in unit)                                                                         |
+| `SIGTERM`                                                | Stop accepting HTTP, let the worker finish its current row, close the pool, exit 0 (phase 4 adds a test)                                                       |
 
 ## Testing approach
 

@@ -44,17 +44,17 @@ npm run format:check && npm run lint && npm run typecheck && npm test && npm run
 | 2.5 | Money helpers: integer-only, same-currency arithmetic, display formatting        | `test/unit/money.test.ts`                       | ✅     |
 | 2.6 | Fee resolution: payload fee details first, else per-currency config; flagged     | `test/unit/fees.test.ts`                        | ✅     |
 
-## Phase 3: webhook intake, outbox, worker ⏳
+## Phase 3: webhook intake, outbox, worker ✅
 
 | #   | Criterion                                                                                  | Command / test                                           | Status |
 | --- | ------------------------------------------------------------------------------------------ | -------------------------------------------------------- | ------ |
-| 3.1 | Stripe signature verified on raw body (valid, tampered, expired, wrong secret, multi-v1)   | `test/unit/stripe-signature.test.ts`                     | ⏳     |
-| 3.2 | Valid event → webhook_events + outbox in one transaction; duplicate → 200, no new rows     | `test/integration/webhook-intake.test.ts`                | ⏳     |
-| 3.3 | N=100 parallel identical signed webhooks → 1 event, 1 dispute, 1 entry set, right balances | `test/integration/webhook-concurrency.test.ts`           | ⏳     |
-| 3.4 | Outbox processed exactly once under 4 concurrent workers (real separate connections)       | `test/integration/outbox-worker.test.ts`                 | ⏳     |
-| 3.5 | Failing event retried with backoff, attempts counted, dead-lettered after max              | `test/integration/outbox-worker.test.ts`                 | ⏳     |
-| 3.6 | Out-of-order and replayed Stripe events converge to the right state and ledger             | `test/integration/event-processing.test.ts`              | ⏳     |
-| 3.7 | Locally simulated signed `charge.dispute.created` → case + balanced entries                | `npm run simulate:webhook -w @dispute-desk/api` (script) | ⏳     |
+| 3.1 | Stripe signature verified on raw body (valid, tampered, expired, wrong secret, multi-v1)   | `test/unit/stripe-signature.test.ts`                     | ✅     |
+| 3.2 | Valid event → webhook_events + outbox in one transaction; duplicate → 200, no new rows     | `test/integration/webhook-intake.test.ts`                | ✅     |
+| 3.3 | N=100 parallel identical signed webhooks → 1 event, 1 dispute, 1 entry set, right balances | `test/integration/webhook-concurrency.test.ts`           | ✅     |
+| 3.4 | Outbox processed exactly once under 4 concurrent workers (real separate connections)       | `test/integration/outbox-worker.test.ts`                 | ✅     |
+| 3.5 | Failing event retried with backoff, attempts counted, dead-lettered after max              | `test/integration/outbox-worker.test.ts`                 | ✅     |
+| 3.6 | Out-of-order and replayed Stripe events converge to the right state and ledger             | `test/integration/event-processing.test.ts`              | ✅     |
+| 3.7 | Locally simulated signed `charge.dispute.created` → case + balanced entries                | `npm run simulate:webhook -w @dispute-desk/api` (script) | ✅     |
 | 3.8 | Real `stripe trigger charge.dispute.created` → case + balanced entries                     | needs Stripe test keys                                   | 🔒     |
 
 ## Phase 4: REST API, auth, concurrency, sweeper, ops ⏳
