@@ -20,8 +20,10 @@ describe('migrations', () => {
       'disputes',
       'journal_entries',
       'ledger_accounts',
+      'outbox',
       'postings',
       'trial_balance',
+      'webhook_events',
     ]);
     await migrate({ databaseUrl: db.url, direction: 'down', count: Infinity });
     expect(await tables()).toEqual([]);
@@ -34,6 +36,6 @@ describe('migrations', () => {
     const { rows } = await db.pool.query<{ n: number }>(
       'SELECT count(*)::bigint AS n FROM pgmigrations',
     );
-    expect(rows[0]?.n).toBe(3);
+    expect(rows[0]?.n).toBe(4);
   });
 });
