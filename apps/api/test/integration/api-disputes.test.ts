@@ -110,11 +110,21 @@ describe('GET /api/disputes and /api/disputes/:id', () => {
     );
   });
 
-  it('a garbage cursor starts from the beginning rather than erroring', async () => {
-    // Compare with the current first page (an earlier test adds a newer case mid-walk).
-    const first = (await get('/api/disputes')).json<Page>().items[0]?.id;
-    expect(first).toBeDefined();
-    expect((await get('/api/disputes?cursor=not-a-cursor')).json<Page>().items[0]?.id).toBe(first);
+  it('a corrupted cursor is a 400, not a silent restart from page 1', async () => {
+    const res = await get('/api/disputes?cursor=not-a-cursor');
+    expect(res.statusCode).toBe(400);
+    expect(res.json<{ error: { code: string } }>().error.code).toBe('invalid_cursor');
+  });
+
+  it.each(['1e0', '0x1', '01', '-1', '1.0', '99999999999999999'])(
+    'rejects case id %j with 400',
+    async (id) => {
+      expect((await get(`/api/disputes/${id}`)).statusCode).toBe(400);
+    },
+  );
+
+  it('a search containing NUL is a 400, not a 500', async () => {
+    expect((await get('/api/disputes?q=a%00')).statusCode).toBe(400);
   });
 
   it('returns the case with timeline, ledger entries, refundable amount and allowed actions', async () => {

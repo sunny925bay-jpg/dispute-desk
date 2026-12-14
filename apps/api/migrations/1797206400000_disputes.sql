@@ -17,7 +17,7 @@ CREATE TYPE dispute_status AS ENUM ('opened', 'evidence_due', 'submitted', 'won'
 -- Who or what caused a change. Recorded on every audit event.
 CREATE TYPE actor_type AS ENUM ('stripe_webhook', 'sweeper', 'agent', 'system');
 
-CREATE TYPE dispute_event_type AS ENUM ('created', 'status_changed', 'details_changed', 'note_added');
+CREATE TYPE dispute_event_type AS ENUM ('created', 'status_changed', 'details_changed', 'note_added', 'refund_issued');
 
 CREATE TABLE disputes (
   id                bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
@@ -59,7 +59,7 @@ CREATE TABLE dispute_events (
     OR (type = 'status_changed' AND from_status IS NOT NULL AND to_status IS NOT NULL
                                 AND from_status <> to_status)
     OR (type = 'details_changed' AND from_status IS NULL AND to_status IS NULL)
-    OR (type = 'note_added'     AND from_status IS NULL AND to_status IS NULL)
+    OR (type IN ('note_added', 'refund_issued') AND from_status IS NULL AND to_status IS NULL)
   )
 );
 CREATE INDEX dispute_events_dispute_idx ON dispute_events (dispute_id, id);
@@ -199,11 +199,11 @@ LANGUAGE plpgsql AS $$
 DECLARE
   act record;
 BEGIN
-  IF NEW.type <> 'note_added' AND pg_trigger_depth() < 2 THEN
+  IF NEW.type NOT IN ('note_added', 'refund_issued') AND pg_trigger_depth() < 2 THEN
     RAISE EXCEPTION '% events are written by the database, not inserted directly', NEW.type
       USING ERRCODE = 'DD003';
   END IF;
-  IF NEW.type = 'note_added' THEN
+  IF NEW.type IN ('note_added', 'refund_issued') THEN
     SELECT * INTO act FROM current_actor();
     NEW.actor_type := act.a_type;
     NEW.actor_id   := act.a_id;

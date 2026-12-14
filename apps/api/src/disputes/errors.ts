@@ -22,3 +22,7 @@ export class RefundError extends Error {
     super(message);
   }
 }
+
+export class InvalidCursorError extends Error {
+  override name = 'InvalidCursorError';
+}

@@ -58,7 +58,7 @@ export async function submitEvidence(
 }
 
 /**
- * Record a partial refund to the cardholder (ADR-014). The cap (total refunds <= disputed
+ * Record a partial refund to the cardholder (ADR-015). The cap (total refunds <= disputed
  * amount) and the allowed statuses are enforced by the database; the checks here only produce
  * clearer errors.
  */
@@ -98,6 +98,12 @@ export async function issuePartialRefund(
         amountCents,
         note,
       ),
+    );
+    await client.query(
+      `INSERT INTO dispute_events (dispute_id, type, actor_type, actor_id, data)
+       VALUES ($1, 'refund_issued', $2, $3,
+               jsonb_build_object('amountCents', $4::bigint, 'currency', $5::text, 'note', $6::text))`,
+      [id, actor.type, actor.id, amountCents, d.currency, note],
     );
   });
 }

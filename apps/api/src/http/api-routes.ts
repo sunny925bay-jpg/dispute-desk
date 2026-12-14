@@ -6,6 +6,7 @@ import { getDisputeDetail, listDisputes } from '../disputes/queries.js';
 import { DISPUTE_STATUSES } from '../disputes/state-machine.js';
 import type { FeeDefaults } from '../ledger/fees.js';
 import { trialBalance } from '../ledger/repository.js';
+import { readSnapshot } from '../db/pg.js';
 import { requireAuth } from './auth.js';
 
 export interface ApiOptions {
@@ -13,9 +14,24 @@ export interface ApiOptions {
   feeDefaults: FeeDefaults;
 }
 
+// Plain decimal ids only ("1e0", "0x1", "01" are rejected rather than coerced).
 const IdParams = z.strictObject({
-  id: z.coerce.number().int().positive().max(Number.MAX_SAFE_INTEGER),
+  id: z
+    .string()
+    .regex(/^[1-9]\d{0,15}$/, 'must be a positive integer id')
+    .transform(Number)
+    .pipe(z.number().max(Number.MAX_SAFE_INTEGER)),
 });
+
+/** Free text from users. Postgres text cannot hold U+0000, so reject it as a 400, not a 500. */
+function text(min: number, max: number) {
+  return z
+    .string()
+    .trim()
+    .min(min)
+    .max(max)
+    .refine((s) => !s.includes('\u0000'), 'must not contain NUL characters');
+}
 
 const ListQuery = z.strictObject({
   status: z
@@ -23,10 +39,7 @@ const ListQuery = z.strictObject({
     .optional()
     .transform((s) => (s ? s.split(',').filter(Boolean) : undefined))
     .pipe(z.array(z.enum(DISPUTE_STATUSES)).max(6).optional()),
-  q: z
-    .string()
-    .trim()
-    .max(100)
+  q: text(0, 100)
     .optional()
     .transform((s) => (s === '' ? undefined : s)),
   limit: z.coerce.number().int().min(1).max(100).default(20),
@@ -38,9 +51,9 @@ const SubmitBody = z.strictObject({ expectedVersion: Version });
 const RefundBody = z.strictObject({
   expectedVersion: Version,
   amountCents: z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
-  note: z.string().trim().min(1).max(500),
+  note: text(1, 500),
 });
-const NoteBody = z.strictObject({ body: z.string().trim().min(1).max(2000) });
+const NoteBody = z.strictObject({ body: text(1, 2000) });
 
 /** The authenticated JSON API under /api. Every route calls requireAuth (401/403). */
 export function apiRoutes(app: FastifyInstance, opts: ApiOptions): void {
@@ -56,7 +69,7 @@ export function apiRoutes(app: FastifyInstance, opts: ApiOptions): void {
   app.get('/api/disputes/:id', async (req) => {
     requireAuth(req);
     const { id } = IdParams.parse(req.params);
-    return getDisputeDetail(pool, id);
+    return readSnapshot(pool, (c) => getDisputeDetail(c, id));
   });
 
   app.post('/api/disputes/:id/notes', async (req, reply) => {
@@ -72,7 +85,7 @@ export function apiRoutes(app: FastifyInstance, opts: ApiOptions): void {
     const { id } = IdParams.parse(req.params);
     const { expectedVersion } = SubmitBody.parse(req.body);
     await submitEvidence(pool, id, expectedVersion, actorFor(user.username), opts.feeDefaults);
-    return getDisputeDetail(pool, id);
+    return readSnapshot(pool, (c) => getDisputeDetail(c, id));
   });
 
   app.post('/api/disputes/:id/refunds', async (req, reply) => {
@@ -87,7 +100,7 @@ export function apiRoutes(app: FastifyInstance, opts: ApiOptions): void {
       body.note,
       actorFor(user.username),
     );
-    return reply.code(201).send(await getDisputeDetail(pool, id));
+    return reply.code(201).send(await readSnapshot(pool, (c) => getDisputeDetail(c, id)));
   });
 
   app.get('/api/ledger/trial-balance', async (req) => {

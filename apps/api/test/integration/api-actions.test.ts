@@ -115,6 +115,12 @@ describe('case actions: notes, mark submitted, partial refund, optimistic concur
     expect(d.refunded).toEqual({ amountCents: 400, currency: 'USD' });
     expect(d.refundable).toEqual({ amountCents: 600, currency: 'USD' });
     expect(d.ledger.at(-1)).toMatchObject({ kind: 'partial_refund' });
+    expect(d.timeline.at(-1)).toMatchObject({
+      type: 'refund_issued',
+      actorType: 'agent',
+      actorId: 'admin',
+      data: { amountCents: 400, currency: 'USD', note: 'goodwill' },
+    });
 
     res = await call('POST', `/api/disputes/${id}/refunds`, {
       expectedVersion: d.dispute.version,
@@ -165,5 +171,22 @@ describe('case actions: notes, mark submitted, partial refund, optimistic concur
     const { id } = await disputeViaWebhook(db.pool);
     const res = await call('POST', `/api/disputes/${id}/refunds`, { expectedVersion: 1, ...body });
     expect(res.statusCode).toBe(400);
+  });
+
+  it('notes and refund reasons containing NUL are 400s, not 500s', async () => {
+    const { id } = await disputeViaWebhook(db.pool);
+    const v = (await detail(id)).dispute.version;
+    expect((await call('POST', `/api/disputes/${id}/notes`, { body: 'a\u0000b' })).statusCode).toBe(
+      400,
+    );
+    expect(
+      (
+        await call('POST', `/api/disputes/${id}/refunds`, {
+          expectedVersion: v,
+          amountCents: 1,
+          note: 'a\u0000b',
+        })
+      ).statusCode,
+    ).toBe(400);
   });
 });

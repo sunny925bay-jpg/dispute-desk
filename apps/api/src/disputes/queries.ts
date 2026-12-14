@@ -1,7 +1,7 @@
 import type { Queryable } from '../db/pg.js';
 import { ACCOUNT } from '../ledger/types.js';
 import { canTransition, type DisputeStatus } from './state-machine.js';
-import { NotFoundError } from './errors.js';
+import { InvalidCursorError, NotFoundError } from './errors.js';
 
 export interface DisputeSummary {
   id: number;
@@ -91,6 +91,9 @@ export async function listDisputes(
   query: ListQuery,
 ): Promise<{ items: DisputeSummary[]; nextCursor: string | null }> {
   const after = query.cursor === undefined ? null : decodeCursor(query.cursor);
+  // A corrupted cursor is an error, not "page 1": silently restarting would repeat rows.
+  if (query.cursor !== undefined && after === null)
+    throw new InvalidCursorError('cursor is not valid');
   const { rows } = await db.query<DisputeRow>(
     `SELECT ${COLUMNS} FROM disputes
       WHERE ($1::dispute_status[] IS NULL OR status = ANY ($1::dispute_status[]))

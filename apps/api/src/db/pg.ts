@@ -90,3 +90,28 @@ export async function withTransaction<T>(
     client.release(broken);
   }
 }
+
+/**
+ * Run several reads against ONE consistent snapshot (REPEATABLE READ, READ ONLY), so related
+ * results (e.g. a case's version and its ledger) cannot come from different moments.
+ */
+export async function readSnapshot<T>(
+  pool: pg.Pool,
+  fn: (client: pg.PoolClient) => Promise<T>,
+): Promise<T> {
+  const client = await pool.connect();
+  let broken: Error | undefined;
+  try {
+    await client.query('BEGIN ISOLATION LEVEL REPEATABLE READ READ ONLY');
+    const result = await fn(client);
+    await client.query('COMMIT');
+    return result;
+  } catch (err) {
+    await client.query('ROLLBACK').catch((e: unknown) => {
+      broken = e instanceof Error ? e : new Error(String(e));
+    });
+    throw err;
+  } finally {
+    client.release(broken);
+  }
+}
