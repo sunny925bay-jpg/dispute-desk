@@ -45,8 +45,8 @@ jobs:
       - run: npm run format:check
       - run: npm run lint
       - run: npm run typecheck
-      - name: Unit + integration tests with coverage (api), unit tests (web)
-        run: npm run coverage -w @dispute-desk/api && npm test -w @dispute-desk/web
+      - name: Unit + integration tests with coverage (api), unit tests with coverage (web)
+        run: npm run coverage -w @dispute-desk/api && npm run coverage -w @dispute-desk/web
       - run: npm run build
       - name: Upload coverage report
         if: always()

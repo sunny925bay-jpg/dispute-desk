@@ -22,5 +22,15 @@ export default defineConfig({
   test: {
     include: ['test/**/*.test.{ts,tsx}', 'src/**/*.test.{ts,tsx}'],
     environment: 'node',
+    coverage: {
+      provider: 'v8',
+      // Unit-tested logic only. React pages and components run in a real browser in the
+      // Playwright suite (e2e/), which this report does not measure.
+      include: ['src/lib/**/*.ts', 'src/api/client.ts'],
+      reporter: ['text-summary', 'text'],
+      reportsDirectory: 'coverage',
+      // Just below the coverage measured on 2026-12-14 (88.8 / 93.25 / 75 / 91.17, BENCHMARKS.md).
+      thresholds: { statements: 86, branches: 90, functions: 72, lines: 88 },
+    },
   },
 });
