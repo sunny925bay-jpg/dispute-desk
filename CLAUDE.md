@@ -60,6 +60,11 @@ docs/      ARCHITECTURE.md, DECISIONS.md, BENCHMARKS.md, DEPLOY.md
 - All SQL is parameterized. No string-concatenated SQL with user input.
 - Multi-statement business operations run in one transaction.
 - Workers claim with `FOR UPDATE SKIP LOCKED`; must be safe with N instances.
+- Migrations are plain `.sql` files in `apps/api/migrations` (`-- Up Migration` /
+  `-- Down Migration`), timestamp-prefixed, each with a working down migration.
+- Create pools/clients only via `createPool` / `connectClient` in `src/db/pg.ts` (registers the
+  safe int8 parser). Every transaction that changes a dispute calls `setActor` first.
+- Schema errors use custom SQLSTATEs `DD001`–`DD005` (see ARCHITECTURE.md, "Errors").
 
 ## Testing rules
 
