@@ -2,6 +2,9 @@
 
 These rules persist across sessions. Read them before changing anything.
 
+**`docs/SPEC.md` is the source of truth** (the original spec, verbatim, plus later decisions).
+Re-read it at the start of every phase, together with `PLAN.md` and `docs/DECISIONS.md`.
+
 ## What this is
 
 A payments dispute (chargeback) case manager. Stripe **test-mode** webhooks create dispute
@@ -23,8 +26,12 @@ Portfolio project: correctness, tests and honesty over feature count.
 4. **Tests are written with the code, not after.** A phase is not done until its tests pass.
 5. **Small conventional commits:** `feat:`, `fix:`, `test:`, `docs:`, `chore:`, `refactor:`,
    `ci:`. Never squash a phase into one commit. Keep the `Co-Authored-By: Claude` trailer.
-6. **After each phase:** run `npm run lint`, `npm run typecheck`, `npm test`, report
-   (built / passed / next / decisions), and **stop for approval**.
+6. **After each phase:** run format check, lint, typecheck, tests and build; get an
+   independent review against SPEC.md, this file and PLAN.md; write
+   `docs/walkthroughs/phase-N.md`; commit; bundle all branches. In autonomous mode, continue
+   to the next phase; stop only for GitHub push access, Stripe test keys or Neon/Render logins.
+   Never weaken, skip or delete a test to make it pass. Three failed attempts at the same
+   problem → write `BLOCKED.md` and stop.
 7. **Ambiguity or a meaningful tradeoff → ask one short question** instead of guessing.
 8. `main` stays green. Work on a branch; open one PR per phase.
 
