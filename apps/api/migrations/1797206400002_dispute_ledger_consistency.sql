@@ -13,6 +13,13 @@
 --
 -- (evidence_submitted is optional where allowed because a zero countered fee has no postings.)
 --
+-- Entry shape (which accounts each lifecycle entry may touch, and in which direction):
+--   dispute_opened      held +amount (exactly), fees +, merchant -
+--   evidence_submitted  fees +, merchant -
+--   dispute_won         held -amount (exactly), fees -, merchant +
+--   funds_written_off   held -amount (exactly), losses +amount (exactly)
+--   reversal            never on a dispute (only adjustments can be reversed)
+--
 -- Money checks:
 --   * disputed_funds_held for the dispute = amount_cents while open, 0 once settled.
 --   * Fees are only ever debited by dispute_opened / evidence_submitted, and only ever credited
@@ -36,6 +43,7 @@ DECLARE
   wrong_currency   text;
   fees_account     smallint := (SELECT id FROM ledger_accounts WHERE code = 'dispute_fees');
   held_account     smallint := (SELECT id FROM ledger_accounts WHERE code = 'disputed_funds_held');
+  bad              record;
 BEGIN
   SELECT * INTO d FROM disputes WHERE id = p_dispute_id;
 
@@ -63,6 +71,64 @@ BEGIN
 
   IF (n_written_off = 1) <> (d.status IN ('lost', 'expired')) THEN
     RAISE EXCEPTION 'dispute % in status % has % funds_written_off entries', p_dispute_id, d.status, n_written_off
+      USING ERRCODE = 'DD004';
+  END IF;
+
+  -- Every posting must use an account/direction allowed for its entry kind.
+  SELECT j.id, j.kind, a.code, p.amount_cents INTO bad
+    FROM postings p
+    JOIN journal_entries j ON j.id = p.journal_entry_id
+    JOIN ledger_accounts a ON a.id = p.account_id
+   WHERE j.dispute_id = p_dispute_id
+     AND NOT (
+          (j.kind = 'dispute_opened'     AND ((a.code IN ('disputed_funds_held', 'dispute_fees') AND p.amount_cents > 0)
+                                           OR (a.code = 'merchant_balance' AND p.amount_cents < 0)))
+       OR (j.kind = 'evidence_submitted' AND ((a.code = 'dispute_fees' AND p.amount_cents > 0)
+                                           OR (a.code = 'merchant_balance' AND p.amount_cents < 0)))
+       OR (j.kind = 'dispute_won'        AND ((a.code IN ('disputed_funds_held', 'dispute_fees') AND p.amount_cents < 0)
+                                           OR (a.code = 'merchant_balance' AND p.amount_cents > 0)))
+       OR (j.kind = 'funds_written_off'  AND ((a.code = 'disputed_funds_held' AND p.amount_cents < 0)
+                                           OR (a.code = 'dispute_losses' AND p.amount_cents > 0)))
+     )
+   LIMIT 1;
+  IF FOUND THEN
+    RAISE EXCEPTION 'dispute %: % entry % may not post % cents to %',
+      p_dispute_id, bad.kind, bad.id, bad.amount_cents, bad.code
+      USING ERRCODE = 'DD004';
+  END IF;
+
+  -- Held funds move by exactly the disputed amount: in on open, out on settlement.
+  SELECT j.id, j.kind, coalesce(sum(p.amount_cents) FILTER (WHERE p.account_id = held_account), 0) AS held_sum
+    INTO bad
+    FROM journal_entries j
+    LEFT JOIN postings p ON p.journal_entry_id = j.id
+   WHERE j.dispute_id = p_dispute_id
+     AND j.kind IN ('dispute_opened', 'dispute_won', 'funds_written_off')
+   GROUP BY j.id, j.kind
+  HAVING coalesce(sum(p.amount_cents) FILTER (WHERE p.account_id = held_account), 0)
+         <> CASE WHEN j.kind = 'dispute_opened' THEN d.amount_cents ELSE -d.amount_cents END
+   LIMIT 1;
+  IF FOUND THEN
+    RAISE EXCEPTION 'dispute %: % entry % moves % held cents, must move exactly %',
+      p_dispute_id, bad.kind, bad.id, bad.held_sum, d.amount_cents
+      USING ERRCODE = 'DD004';
+  END IF;
+
+  -- A write-off expenses exactly the disputed amount as a loss.
+  IF EXISTS (
+    SELECT 1 FROM journal_entries j
+     WHERE j.dispute_id = p_dispute_id AND j.kind = 'funds_written_off'
+       AND (SELECT coalesce(sum(p.amount_cents), 0) FROM postings p
+             JOIN ledger_accounts a ON a.id = p.account_id
+            WHERE p.journal_entry_id = j.id AND a.code = 'dispute_losses') <> d.amount_cents
+  ) THEN
+    RAISE EXCEPTION 'dispute %: write-off must expense exactly % cents as a loss', p_dispute_id, d.amount_cents
+      USING ERRCODE = 'DD004';
+  END IF;
+
+  IF EXISTS (SELECT 1 FROM journal_entries WHERE dispute_id = p_dispute_id AND kind NOT IN
+             ('dispute_opened', 'evidence_submitted', 'dispute_won', 'funds_written_off')) THEN
+    RAISE EXCEPTION 'dispute % has a journal entry of a kind that cannot belong to a dispute', p_dispute_id
       USING ERRCODE = 'DD004';
   END IF;
 
@@ -141,8 +207,30 @@ CREATE CONSTRAINT TRIGGER journal_entry_dispute_consistent
   DEFERRABLE INITIALLY DEFERRED
   FOR EACH ROW EXECUTE FUNCTION journal_entries_check_dispute_deferred();
 
+-- Also fire on postings: after `SET CONSTRAINTS ALL IMMEDIATE`, checks queued by the entry and
+-- dispute rows have already run, so postings appended later in the same transaction must
+-- trigger the consistency check themselves.
+CREATE FUNCTION postings_check_dispute_deferred() RETURNS trigger
+LANGUAGE plpgsql AS $$
+DECLARE
+  dispute bigint := (SELECT dispute_id FROM journal_entries WHERE id = NEW.journal_entry_id);
+BEGIN
+  IF dispute IS NOT NULL THEN
+    PERFORM assert_dispute_ledger_consistent(dispute);
+  END IF;
+  RETURN NULL;
+END;
+$$;
+
+CREATE CONSTRAINT TRIGGER posting_dispute_consistent
+  AFTER INSERT ON postings
+  DEFERRABLE INITIALLY DEFERRED
+  FOR EACH ROW EXECUTE FUNCTION postings_check_dispute_deferred();
+
 -- Down Migration
 
+DROP TRIGGER posting_dispute_consistent ON postings;
+DROP FUNCTION postings_check_dispute_deferred();
 DROP TRIGGER journal_entry_dispute_consistent ON journal_entries;
 DROP TRIGGER dispute_ledger_consistent ON disputes;
 DROP FUNCTION journal_entries_check_dispute_deferred();

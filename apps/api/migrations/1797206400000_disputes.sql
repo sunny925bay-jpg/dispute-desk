@@ -16,14 +16,15 @@ CREATE TYPE dispute_status AS ENUM ('opened', 'evidence_due', 'submitted', 'won'
 -- Who or what caused a change. Recorded on every audit event.
 CREATE TYPE actor_type AS ENUM ('stripe_webhook', 'sweeper', 'agent', 'system');
 
-CREATE TYPE dispute_event_type AS ENUM ('created', 'status_changed', 'note_added');
+CREATE TYPE dispute_event_type AS ENUM ('created', 'status_changed', 'details_changed', 'note_added');
 
 CREATE TABLE disputes (
   id                bigint GENERATED ALWAYS AS IDENTITY PRIMARY KEY,
   stripe_dispute_id text        NOT NULL UNIQUE CHECK (stripe_dispute_id ~ '^dp_[A-Za-z0-9]+$'),
   stripe_charge_id  text        NOT NULL CHECK (stripe_charge_id ~ '^(ch|py)_[A-Za-z0-9]+$'),
   -- Money: integer minor units plus ISO 4217 code. Never floats.
-  amount_cents      bigint      NOT NULL CHECK (amount_cents > 0),
+  -- Upper bound = Number.MAX_SAFE_INTEGER, so every stored amount is exactly readable in JS.
+  amount_cents      bigint      NOT NULL CHECK (amount_cents > 0 AND amount_cents <= 9007199254740991),
   currency          char(3)     NOT NULL CHECK (currency ~ '^[A-Z]{3}$'),
   reason            text        NOT NULL,
   status            dispute_status NOT NULL DEFAULT 'opened',
@@ -32,7 +33,7 @@ CREATE TABLE disputes (
   created_at        timestamptz NOT NULL DEFAULT now(),
   updated_at        timestamptz NOT NULL DEFAULT now(),
   -- Optimistic concurrency. Incremented by trigger on every UPDATE; callers compare-and-set.
-  version           integer     NOT NULL DEFAULT 1 CHECK (version >= 1)
+  version           bigint      NOT NULL DEFAULT 1 CHECK (version >= 1)
 );
 
 -- Deadline sweeper: open cases ordered by deadline.
@@ -56,6 +57,7 @@ CREATE TABLE dispute_events (
        (type = 'created'        AND from_status IS NULL AND to_status = 'opened')
     OR (type = 'status_changed' AND from_status IS NOT NULL AND to_status IS NOT NULL
                                 AND from_status <> to_status)
+    OR (type = 'details_changed' AND from_status IS NULL AND to_status IS NULL)
     OR (type = 'note_added'     AND from_status IS NULL AND to_status IS NULL)
   )
 );
@@ -159,6 +161,27 @@ BEGIN
 END;
 $$;
 
+-- Changes to the deadline (which decides sweeper expiry) and reason are audited too.
+CREATE FUNCTION disputes_audit_details() RETURNS trigger
+LANGUAGE plpgsql AS $$
+DECLARE
+  act     record;
+  changes jsonb := '{}'::jsonb;
+BEGIN
+  SELECT * INTO act FROM current_actor();
+  IF NEW.reason IS DISTINCT FROM OLD.reason THEN
+    changes := changes || jsonb_build_object('reason', jsonb_build_object('from', OLD.reason, 'to', NEW.reason));
+  END IF;
+  IF NEW.evidence_due_by IS DISTINCT FROM OLD.evidence_due_by THEN
+    changes := changes || jsonb_build_object('evidence_due_by',
+      jsonb_build_object('from', OLD.evidence_due_by, 'to', NEW.evidence_due_by));
+  END IF;
+  INSERT INTO dispute_events (dispute_id, type, actor_type, actor_id, cause, data)
+  VALUES (NEW.id, 'details_changed', act.a_type, act.a_id, act.a_cause, changes);
+  RETURN NULL;
+END;
+$$;
+
 CREATE FUNCTION reject_modification() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
@@ -167,14 +190,23 @@ BEGIN
 END;
 $$;
 
--- 'created' and 'status_changed' events may only be written by the audit trigger above
--- (trigger depth > 1), never forged directly by the application. Notes may be inserted directly.
+-- 'created', 'status_changed' and 'details_changed' events may only be written by the audit
+-- triggers above (trigger depth > 1), never forged directly by the application. Notes may be
+-- inserted directly, but their actor always comes from current_actor(), never from the caller.
 CREATE FUNCTION dispute_events_before_insert() RETURNS trigger
 LANGUAGE plpgsql AS $$
+DECLARE
+  act record;
 BEGIN
-  IF NEW.type IN ('created', 'status_changed') AND pg_trigger_depth() < 2 THEN
+  IF NEW.type <> 'note_added' AND pg_trigger_depth() < 2 THEN
     RAISE EXCEPTION '% events are written by the database, not inserted directly', NEW.type
       USING ERRCODE = 'DD003';
+  END IF;
+  IF NEW.type = 'note_added' THEN
+    SELECT * INTO act FROM current_actor();
+    NEW.actor_type := act.a_type;
+    NEW.actor_id   := act.a_id;
+    NEW.cause      := act.a_cause;
   END IF;
   NEW.created_at := now();
   RETURN NEW;
@@ -189,6 +221,10 @@ CREATE TRIGGER disputes_audit_insert AFTER INSERT ON disputes
   FOR EACH ROW EXECUTE FUNCTION disputes_audit();
 CREATE TRIGGER disputes_audit_status AFTER UPDATE OF status ON disputes
   FOR EACH ROW WHEN (OLD.status IS DISTINCT FROM NEW.status) EXECUTE FUNCTION disputes_audit();
+CREATE TRIGGER disputes_audit_details AFTER UPDATE OF reason, evidence_due_by ON disputes
+  FOR EACH ROW
+  WHEN (OLD.reason IS DISTINCT FROM NEW.reason OR OLD.evidence_due_by IS DISTINCT FROM NEW.evidence_due_by)
+  EXECUTE FUNCTION disputes_audit_details();
 -- Cases are never deleted: the audit trail and ledger reference them.
 CREATE TRIGGER disputes_no_delete BEFORE DELETE ON disputes
   FOR EACH ROW EXECUTE FUNCTION reject_modification();
@@ -208,6 +244,7 @@ DROP TABLE dispute_events;
 DROP TABLE disputes;
 DROP FUNCTION dispute_events_before_insert();
 DROP FUNCTION reject_modification();
+DROP FUNCTION disputes_audit_details();
 DROP FUNCTION disputes_audit();
 DROP FUNCTION disputes_before_update();
 DROP FUNCTION disputes_before_insert();

@@ -20,6 +20,7 @@ CREATE TABLE ledger_accounts (
 );
 
 -- The merchant's books. Accounts are currency-agnostic; each posting carries its currency.
+-- Existing accounts can never be changed or removed (triggers below); new ones may be added.
 INSERT INTO ledger_accounts (code, name, type) VALUES
   ('merchant_balance',    'Merchant balance at Stripe',            'asset'),
   ('disputed_funds_held', 'Disputed funds held pending outcome',   'asset'),
@@ -70,17 +71,26 @@ CREATE TABLE postings (
   journal_entry_id bigint   NOT NULL REFERENCES journal_entries (id),
   account_id       smallint NOT NULL REFERENCES ledger_accounts (id),
   currency         char(3)  NOT NULL CHECK (currency ~ '^[A-Z]{3}$'),
-  -- Signed: + debit, - credit. Zero postings are meaningless and rejected.
-  amount_cents     bigint   NOT NULL CHECK (amount_cents <> 0),
+  -- Signed: + debit, - credit. Zero postings are meaningless and rejected. Bounded by
+  -- Number.MAX_SAFE_INTEGER so every stored amount is exactly readable in JS.
+  amount_cents     bigint   NOT NULL
+                   CHECK (amount_cents <> 0 AND abs(amount_cents) <= 9007199254740991),
   created_at       timestamptz NOT NULL DEFAULT now()
 );
 CREATE INDEX postings_entry_idx ON postings (journal_entry_id);
 CREATE INDEX postings_account_idx ON postings (account_id, currency);
 
 -- --- Entry creation: pin created_xid/created_at so they cannot be forged -----------------------
+-- Also locks the dispute row. A plain FK check only takes FOR KEY SHARE, which does not conflict
+-- with a status UPDATE; without this lock, two READ COMMITTED transactions (one adding an entry,
+-- one changing the status) could each pass their deferred consistency check against a snapshot
+-- missing the other's rows and both commit an inconsistent result (write skew).
 CREATE FUNCTION journal_entries_before_insert() RETURNS trigger
 LANGUAGE plpgsql AS $$
 BEGIN
+  IF NEW.dispute_id IS NOT NULL THEN
+    PERFORM 1 FROM disputes WHERE id = NEW.dispute_id FOR NO KEY UPDATE;
+  END IF;
   NEW.created_xid := pg_current_xact_id();
   NEW.created_at  := now();
   RETURN NEW;
@@ -106,7 +116,7 @@ $$;
 
 -- --- The balance rule -------------------------------------------------------------------------
 -- Checks one journal entry: at least two postings, each currency sums to zero, and a reversal
--- is the exact negation of the entry it reverses.
+-- is the exact negation of the (adjustment) entry it reverses.
 CREATE FUNCTION assert_journal_entry_valid(p_entry_id bigint) RETURNS void
 LANGUAGE plpgsql AS $$
 DECLARE
@@ -133,8 +143,12 @@ BEGIN
   END IF;
 
   IF e.kind = 'reversal' THEN
-    IF (SELECT kind FROM journal_entries WHERE id = e.reversal_of) = 'reversal' THEN
-      RAISE EXCEPTION 'journal entry % reverses a reversal; post a new entry instead', p_entry_id
+    -- Only manual adjustments can be reversed. A dispute's money follows its state, so its
+    -- lifecycle entries are never reversed (that would, e.g., return a received fee), and a
+    -- reversal is never itself reversed (post a new adjustment instead).
+    IF (SELECT kind FROM journal_entries WHERE id = e.reversal_of) <> 'adjustment' THEN
+      RAISE EXCEPTION 'journal entry % reverses a % entry; only adjustments can be reversed',
+        p_entry_id, (SELECT kind FROM journal_entries WHERE id = e.reversal_of)
         USING ERRCODE = 'DD002';
     END IF;
     IF e.dispute_id IS DISTINCT FROM (SELECT dispute_id FROM journal_entries WHERE id = e.reversal_of) THEN
