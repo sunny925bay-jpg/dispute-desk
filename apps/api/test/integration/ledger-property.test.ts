@@ -46,7 +46,7 @@ async function feeEntryCounts(disputeId: number) {
 }
 
 describe('ledger and state machine properties (real Postgres)', () => {
-  it('for any interleaving of requests: only legal transitions commit, the trial balance nets to zero, and each fee is expensed and returned at most once', async () => {
+  it('for any sequential ordering of requests: only legal transitions commit, the trial balance nets to zero, and each fee is expensed and returned at most once', async () => {
     let applied = 0;
     let rejected = 0;
     await fc.assert(
@@ -149,5 +149,89 @@ describe('ledger and state machine properties (real Postgres)', () => {
     // Guard against a vacuous run: the generator must actually exercise both branches.
     expect(applied).toBeGreaterThan(20);
     expect(rejected).toBeGreaterThan(20);
+  });
+});
+
+describe('ledger and state machine properties under real concurrency', () => {
+  it('concurrent random requests on the same disputes always leave a legal history and a consistent ledger', async () => {
+    let applied = 0;
+    await fc.assert(
+      fc.asyncProperty(fc.array(disputePlanArb, { minLength: 1, maxLength: 3 }), async (plans) => {
+        const live = await Promise.all(
+          plans.map(async (plan) => {
+            const input = newDisputeInput({
+              amountCents: plan.scenario.amountCents,
+              currency: plan.scenario.currency,
+            });
+            const id = await withTransaction(db.pool, (c) =>
+              openDispute(
+                c,
+                input,
+                { receivedFeeCents: plan.scenario.receivedFeeCents },
+                TEST_ACTOR,
+              ),
+            );
+            return { id, plan };
+          }),
+        );
+
+        // Fire every request of every dispute at once; the pool gives up to 10 real connections.
+        const attempts = live.flatMap((d) =>
+          d.plan.requests
+            .filter((to) => to !== 'opened')
+            .map((to) =>
+              withTransaction(db.pool, (c) =>
+                transitionDispute(
+                  c,
+                  d.id,
+                  requestFor(to, d.plan.scenario.counteredFeeCents),
+                  TEST_ACTOR,
+                ),
+              ),
+            ),
+        );
+        const results = await Promise.allSettled(attempts);
+        for (const r of results) {
+          if (r.status === 'rejected')
+            expect(pgCode(r.reason), String(r.reason)).toBe(SQLSTATE.illegalTransition);
+          else if (r.value.changed) applied += 1;
+        }
+
+        for (const d of live) {
+          // The order the database actually applied, from the audit log.
+          const { rows } = await db.pool.query<{
+            from_status: DisputeStatus;
+            to_status: DisputeStatus;
+          }>(
+            `SELECT from_status, to_status FROM dispute_events
+              WHERE dispute_id = $1 AND type = 'status_changed' ORDER BY id`,
+            [d.id],
+          );
+          let at: DisputeStatus = 'opened';
+          for (const r of rows) {
+            expect(r.from_status).toBe(at);
+            expect(isLegal(r.from_status, r.to_status), `${r.from_status}->${r.to_status}`).toBe(
+              true,
+            );
+            at = r.to_status;
+          }
+          const visited = rows.map((r) => r.to_status);
+          expect(await disputeBalances(db.pool, d.id)).toEqual(
+            expectedBalances(d.plan.scenario, visited),
+          );
+          await db.pool.query('SELECT assert_dispute_ledger_consistent($1)', [d.id]);
+          const fees = await feeEntryCounts(d.id);
+          expect(fees.countered).toBeLessThanOrEqual(1);
+          expect(fees.returned).toBeLessThanOrEqual(1);
+        }
+
+        const { rows: tb } = await db.pool.query<{ currency: string; net: number }>(
+          'SELECT currency, sum(net_cents)::bigint AS net FROM trial_balance GROUP BY currency',
+        );
+        for (const r of tb) expect(r.net, r.currency).toBe(0);
+      }),
+      { numRuns: 25 },
+    );
+    expect(applied).toBeGreaterThan(10);
   });
 });
