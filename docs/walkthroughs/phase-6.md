@@ -50,7 +50,8 @@ Verified in this container on 2026-12-14:
 
 - The API image built.
 - It runs as `node` (uid 1000) and reported ready after applying 5 migrations.
-- `docker stop` triggered "shutting down … shutdown complete" and exit code 0, in 171 ms.
+- `docker stop` triggered "shutting down … shutdown complete" and exit code 0, in 171 ms. A later
+  recorded run, with raw output, is in `docs/BENCHMARKS.md` ("Recorded runs"): 178 ms, exit 0.
 
 **What could not be verified here, and why:**
 
@@ -69,7 +70,9 @@ Verified in this container on 2026-12-14:
 | `integration/seed.test.ts`     | The seed sends 18 signed webhooks for 12 cases that end in every state (7 evidence due, 1 each of opened, submitted, won, lost, expired), and adds the note and refund through the API as the admin. The trial balance is 0. **A second run changes nothing** (a fingerprint of disputes, postings and events is identical) |
 | `integration/app-role.test.ts` | The production role can open and transition disputes; `ALTER TABLE ... DISABLE TRIGGER`, `DROP TRIGGER` and `SET session_replication_role` are refused (42501); postings and entries are still immutable for it                                                                                                             |
 
-The CI-equivalent run locally (2026-12-14): format, lint, typecheck clean; api 738/738 tests
+The CI-equivalent run locally at the end of phase 6 (2026-12-14; console output not retained, so
+treat these as historical; current counts with raw output are in `docs/BENCHMARKS.md` and the
+phase-7 walkthrough): format, lint, typecheck clean; api 738/738 tests
 with coverage (94.61% statements, 85.34% branches, 94.44% functions, 96.65% lines); web 45/45;
 build; e2e 26/26.
 

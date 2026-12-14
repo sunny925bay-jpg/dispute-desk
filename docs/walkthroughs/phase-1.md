@@ -59,7 +59,8 @@ in parallel without seeing each other's data, and the database behaves exactly a
 ### Mutation check (manual, run once on 2026-12-14)
 
 To check the tests are not vacuous, each rule was deliberately broken in the migration and the
-integration suite re-run. Results as observed:
+integration suite re-run. Results as observed. This was a manual observation: the console output
+was not retained, so the table is a record of what was seen, not a benchmark.
 
 | Mutation                                               | Failing tests                                       |
 | ------------------------------------------------------ | --------------------------------------------------- |

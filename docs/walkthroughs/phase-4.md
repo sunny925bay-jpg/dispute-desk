@@ -65,7 +65,9 @@ curl -c jar -H 'content-type: application/json' \
 curl -b jar 'localhost:3000/api/disputes?status=evidence_due&limit=5'
 ```
 
-Checked by hand on 2026-12-14 against the running server: sign-in returned a 43-character
+Checked by hand on 2026-12-14 against the running server (a manual observation; the console
+output was not retained, and the same behaviour is asserted by `api-auth.test.ts` and
+`api-ledger.test.ts`): sign-in returned a 43-character
 CSRF token; the list returned the case created in phase 3; the trial balance reported
 `balanced: true` (USD debits 5700 = credits 5700); a note was created; the same POST without the
 CSRF header was refused with 403.
