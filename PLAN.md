@@ -82,16 +82,16 @@ npm run format:check && npm run lint && npm run typecheck && npm test && npm run
 | 5.5 | "Waking up the server" state shown while API is unreachable/slow                                                      | `npm run e2e` (`e2e/wake-up.spec.ts`)                                   | ✅     |
 | 5.6 | Session ending mid-visit sends the agent to sign in and back afterwards                                               | `npm run e2e` (`e2e/flows.spec.ts`)                                     | ✅     |
 
-## Phase 6: containers, CI, deploy, seed ⏳
+## Phase 6: containers, CI, deploy, seed ✅ (cloud deploy 🔒)
 
-| #   | Criterion                                                                  | Command / test                                                               | Status |
-| --- | -------------------------------------------------------------------------- | ---------------------------------------------------------------------------- | ------ |
-| 6.1 | Multi-stage, non-root api and web images build                             | `docker build -f apps/api/Dockerfile .` / web                                | ⏳     |
-| 6.2 | Full stack runs from compose; /readyz OK; web serves                       | `docker compose up -d --wait` + curl                                         | ⏳     |
-| 6.3 | Seed creates demo disputes through the real webhook → outbox → worker path | `npm run seed` + `test/integration/seed.test.ts`                             | ⏳     |
-| 6.4 | CI runs install, format, lint, typecheck, unit+integration, build, e2e     | `.github/workflows/ci.yml` (verified locally with act? no: runs once pushed) | 🔒     |
-| 6.5 | DEPLOY.md exact steps for Neon + Render (+ Vercel/Render static)           | doc review                                                                   | ⏳     |
-| 6.6 | Deployed demo live                                                         | needs Neon/Render logins                                                     | 🔒     |
+| #   | Criterion                                                                                                                    | Command / test                                                                 | Status                                                        |
+| --- | ---------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------ | ------------------------------------------------------------- |
+| 6.1 | Multi-stage, non-root images: api builds, runs as uid 1000, healthy, graceful stop; web build stage builds                   | `docker build -f apps/api/Dockerfile .`, `docker run`, `docker stop`           | ✅ api / ⚠ web runtime stage not pullable here (CI builds it) |
+| 6.2 | Compose: postgres + api run; /readyz ready; graceful stop                                                                    | `docker compose --profile app up -d --no-build api`                            | ✅ (web container: see 6.1)                                   |
+| 6.3 | Seed creates 12 cases through webhooks → outbox → worker, note + refund via API; idempotent                                  | `test/integration/seed.test.ts`, e2e `seed.setup.ts`                           | ✅                                                            |
+| 6.4 | CI: format, lint, typecheck, unit+integration with coverage (Postgres service), build, e2e (Playwright + axe), docker builds | `.github/workflows/ci.yml` (runs once pushed); every step run locally          | ✅ locally / 🔒 on GitHub                                     |
+| 6.5 | DEPLOY.md exact steps for Neon + Render + Vercel + Stripe, least-privilege DB role                                           | `docs/DEPLOY.md`, `docs/sql/app-role.sql`, `test/integration/app-role.test.ts` | ✅                                                            |
+| 6.6 | Deployed demo live                                                                                                           | needs Neon/Render logins                                                       | 🔒                                                            |
 
 ## Phase 7: benchmarks, docs, audit ⏳
 

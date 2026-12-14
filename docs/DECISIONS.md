@@ -559,3 +559,54 @@ the click itself. The assertion that the filter applies is unchanged.
 
 Both are behaviour changes, not weakened assertions. New assertions were added for the focus
 target after each action.
+
+---
+
+## ADR-020: Least-privilege runtime role, deploy topology, and container choices
+
+**Status:** accepted (phase 6)
+
+**Context.** The ledger's guarantees are triggers. ADR-008 noted that a superuser _or the
+table owner_ can disable them. Local dev, tests and CI run as the owner. Production should not.
+
+**Decision.**
+
+- **Runtime role.** Production runs the API as `dispute_desk_app`, created by
+  `docs/sql/app-role.sql`. It has DML on all tables, sequence usage and function execute, and
+  nothing else. Migrations run with the owner's connection: `MIGRATION_DATABASE_URL` at
+  startup, or a one-off command. `app-role.test.ts` proves four things:
+  - the role can run the normal write path;
+  - it gets 42501 for `ALTER TABLE ... DISABLE TRIGGER` and `DROP TRIGGER`;
+  - it gets 42501 for `SET session_replication_role`;
+  - immutability still holds for it.
+- **Topology.**
+  - Neon: direct connection, because node-pg-migrate's session advisory lock does not work
+    through a transaction-mode pooler.
+  - Render: a Docker web service, with `/readyz` as its health check and
+    `TRUST_PROXY_HOPS=1`.
+  - Vercel: the static app, with a rewrite of `/api` to Render, so cookies stay first-party
+    and `SameSite=Lax`.
+  - Stripe sends webhooks straight to Render.
+- **Images.**
+  - Debian slim for Node (argon2 prebuilt binaries); `nginx-unprivileged` for the web.
+  - Both run as non-root.
+  - Base images are build args (mirrors).
+  - A proxy CA can be passed as an optional BuildKit secret, never baked into a layer.
+- **Seed through the real path.** `npm run seed` sends signed webhooks over HTTP, then calls
+  the REST API as the admin for a note and a refund. It is idempotent (stable Stripe ids).
+
+**Verified locally (2026-12-14, this container):**
+
+- The API image builds.
+- It runs as uid 1000 (`node`) and applies all 5 migrations; `/readyz` reports ready.
+- `docker stop` triggers a graceful shutdown that exits 0, and the same holds via
+  `docker compose --profile app`.
+- The web image's build stage builds.
+
+**Not verified here:**
+
+- The web image's final nginx stage. The base image could not be pulled in this environment:
+  Docker Hub answered 429, and the mirrors' blob hosts are not allowed by this session's network
+  policy. The CI `docker` job builds both images.
+- Every cloud step in DEPLOY.md, which needs the owner's accounts.
+- The CI workflow, which runs once the repository is pushed.

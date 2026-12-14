@@ -439,6 +439,35 @@ React + Vite + TypeScript, with React Router, TanStack Query and plain CSS modul
   - `prefers-reduced-motion` is respected.
   - Responsive down to phone width.
 
+## Containers and deployment (phase 6)
+
+- **`apps/api/Dockerfile`** (build from the repo root) has three stages:
+  1. compile with all dependencies;
+  2. install production dependencies only;
+  3. a `node:22-bookworm-slim` runtime that runs as the non-root `node` user, with `dist` and
+     the SQL migrations, a `HEALTHCHECK` on `/healthz`, and exec-form `CMD` so `SIGTERM` reaches
+     Node.
+
+  Debian rather than Alpine, so argon2's prebuilt glibc binary is used.
+
+- **`apps/web/Dockerfile`** builds the static app, then serves it with
+  `nginx-unprivileged` (non-root, port 8080). nginx proxies `/api` to the API, so the browser
+  sees one origin.
+- **Base images and proxy settings are build arguments.** Base images can come from a mirror,
+  and a TLS-intercepting proxy's CA can be passed as a BuildKit secret, never stored in a
+  layer. Normal builds need none of this.
+- **`docker-compose.yml`:**
+  - `postgres` always;
+  - `--profile app` adds the api and web containers;
+  - `--profile stripe` adds `stripe listen` forwarding test-mode webhooks.
+- **Least privilege in production (ADR-020).** The API runs as `dispute_desk_app`, which can
+  read and write but neither owns the tables nor is a superuser, so it cannot disable the
+  ledger's triggers. Migrations use the owner's connection (`MIGRATION_DATABASE_URL`).
+  `docs/sql/app-role.sql` creates the role, and `app-role.test.ts` proves its limits.
+- **Hosting:** Neon (Postgres 16, direct connection), a Render web service (Docker) and Vercel
+  (static app, with a rewrite of `/api` to Render). Exact steps are in
+  [DEPLOY.md](./DEPLOY.md). They have not been executed yet; they need the owner's accounts.
+
 ## Concurrency model
 
 | Race                                             | Defence                                                                                     | Test                                               |
@@ -524,4 +553,5 @@ Full reasoning is in [DECISIONS.md](./DECISIONS.md).
 | Stripe conflicts, currencies   | Conflicts and unsupported statuses dead-letter for a human; explicit currency table                         | ADR-010 |
 | Partial refunds                | `partial_refund` entries; total ≤ disputed amount; refused after lost/expired                               | ADR-015 |
 | Admin auth                     | argon2id, hashed server-side sessions, httpOnly cookie, synchronizer CSRF token, same origin                | ADR-016 |
+| Production database role       | API runs as a non-owner, non-superuser role; migrations use the owner                                       | ADR-020 |
 | Phase 1 review hardening       | Four consistency holes closed; pre-release migrations edited in place                                       | ADR-008 |
