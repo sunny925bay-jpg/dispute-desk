@@ -501,8 +501,8 @@ Nothing was weakened. The tests for findings 1 and 2 were run against the old co
   for less realistic coverage.
 - **Playwright.** `@playwright/test` is pinned to 1.63.0 to match the Chromium build available
   here. A root `overrides` forces `playwright-core` 1.63.0, because `@axe-core/playwright`'s
-  open peer range had pulled in 1.66 with incompatible types. CI installs the matching browser
-  with `npx playwright install --with-deps chromium`.
+  open peer range had pulled in 1.66 with incompatible types. The phase 6 CI workflow installs
+  the matching browser with `npx playwright install --with-deps chromium`.
 - **E2E runs the real stack.**
   - The real API runs against a throwaway `*_e2e` database. The reset script refuses any
     database whose name lacks "e2e".
@@ -514,3 +514,48 @@ Nothing was weakened. The tests for findings 1 and 2 were run against the old co
 `expect(...).toBeChecked()` instead of `check()`. The checkbox is controlled by the URL, and
 React Router v8 applies the navigation asynchronously; `check()` insists the state changes on
 the click itself. The assertion that the filter applies is unchanged.
+
+---
+
+## ADR-019: Phase 5 review fixes
+
+**Status:** accepted (phase 5, after independent review)
+
+1. **Major: a European decimal comma became a 10x/100x refund.** `"2,0"` on a EUR case posted
+   €20.00. Commas are now accepted only as thousands separators in groups of three. Anything
+   else is rejected with "use a dot for decimals". Six rejection cases were added; all six fail
+   against the old parser.
+2. **Major: an expired or revoked session never sent the agent back to sign in.** Any 401
+   outside sign-in now clears the cache and redirects to `/login` with a notice, then returns
+   to the original page. A `csrf_failed` refetches the token. Covered by a new e2e test.
+3. **Focus dropped to `<body>`** after actions, on the last page, and on route changes. Now:
+   - focus moves to the `h1` after every in-app navigation;
+   - it moves to the result message after an action;
+   - it moves to the page indicator after paging;
+   - buttons are never disabled mid-request.
+
+   Asserted in e2e, including a real three-page walk (`?limit=5`).
+
+4. **Refund errors were not tied to their field.** `aria-invalid` and `aria-describedby` are
+   now set on the field at fault only, and focus moves to it.
+5. **Doc claims fixed.**
+   - The wake retry budget is now honest: 18 retries, about 82 s, asserted by a unit test.
+   - ADR-018's CI claim is now scoped to phase 6.
+   - Loading and error states now have an `h1`.
+6. **Waking state.** Errors from a sleeping server say so, and the banner clears when the
+   retries are exhausted.
+7. **Nits.**
+   - The case id is validated before fetching (no more `/api/disputes/NaN`).
+   - Explicit table roles are kept for mobile card layout.
+   - Logout navigates only after the server has ended the session.
+   - axe now also runs its best-practice rules, plus the error and "waking up" states.
+
+**Tests changed.**
+
+- `client.test.ts`: the retry expectation changed from 30 to 18 attempts, because the budget
+  itself was corrected to match the documented ~90 s.
+- `keyboard.spec.ts`: the skip-link check now runs after a page reload. After in-app
+  navigation, focus deliberately goes to the heading rather than the top of the document.
+
+Both are behaviour changes, not weakened assertions. New assertions were added for the focus
+target after each action.

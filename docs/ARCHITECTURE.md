@@ -413,14 +413,26 @@ React + Vite + TypeScript, with React Router, TanStack Query and plain CSS modul
   `src/lib/money.ts`). Typed amounts are parsed to minor units with string arithmetic
   (`src/lib/amount.ts`). There is no float anywhere: `"0.29"` becomes 29, not 28.
 - **Waking up the server.** A network failure, or a 502/503/504 from the host while a free
-  instance boots, raises `ServerWakingError`. Queries retry it with backoff for about 90 s,
+  instance boots, raises `ServerWakingError`. Queries retry it with backoff for about 82 s (18 retries: 1+2+4+15×5 s),
   while a banner (`role="status"`) says "Waking up the server…". 4xx errors are never
   retried.
+- **Session expiry.** Any 401 outside sign-in clears the cached data and sends the agent to
+  `/login` with "Your session has ended". After signing in again, they return to the page they
+  were on. A 403 `csrf_failed` (for example after signing in from another tab) refetches the
+  session's token so the retry succeeds.
 - **Optimistic concurrency in the UI.** Every action sends the case version it was rendered
   from. A 409 shows "changed by someone else (or by Stripe)", and the page refetches, so the
   agent sees the latest state before trying again.
 - **Accessibility.**
-  - Semantic landmarks, a skip link, one `h1` per page, and real `table`/`th scope` markup.
+  - Semantic landmarks, a skip link, one `h1` per page in every state (loading and error
+    included), and real `table`/`th scope` markup. Explicit ARIA table roles keep table
+    semantics on mobile, where rows render as cards.
+  - Focus management: after every in-app navigation, focus moves to the new page's `h1`. After
+    an action, focus moves to its result message, because the button just used is often
+    disabled afterwards. After paging, focus moves to the page indicator. Buttons are never
+    disabled mid-request; they use `aria-disabled` and ignore repeat clicks instead.
+  - Form errors are tied to the field at fault (`aria-invalid` and `aria-describedby`), and
+    focus moves to that field.
   - Every control is labelled.
   - A 3 px focus ring on every focusable element.
   - Colour pairs chosen for AA contrast; status is always text, never colour alone.

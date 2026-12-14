@@ -73,13 +73,14 @@ npm run format:check && npm run lint && npm run typecheck && npm test && npm run
 
 ## Phase 5: frontend, accessibility, e2e ✅
 
-| #   | Criterion                                                                                          | Command / test                                           | Status |
-| --- | -------------------------------------------------------------------------------------------------- | -------------------------------------------------------- | ------ |
-| 5.1 | Unit tests for countdown urgency, amount parsing (no floats), API client errors and wake detection | `npm test -w @dispute-desk/web`                          | ✅     |
-| 5.2 | E2E: login, list, filter/search, open case, mark submitted, refund, 409 conflict, ledger, sign out | `npm run e2e -w @dispute-desk/web` (`e2e/flows.spec.ts`) | ✅     |
-| 5.3 | axe on every page (login, list, detail, ledger) with zero violations                               | `npm run e2e` (`e2e/a11y.spec.ts`)                       | ✅     |
-| 5.4 | Keyboard-only flow works (tab order, visible focus); mobile viewport renders without overflow      | `npm run e2e` (`e2e/keyboard.spec.ts`, mobile project)   | ✅     |
-| 5.5 | "Waking up the server" state shown while API is unreachable/slow                                   | `npm run e2e` (`e2e/wake-up.spec.ts`)                    | ✅     |
+| #   | Criterion                                                                                                             | Command / test                                                          | Status |
+| --- | --------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------- | ------ |
+| 5.1 | Unit tests for countdown urgency, amount parsing (no floats), API client errors and wake detection                    | `npm test -w @dispute-desk/web`                                         | ✅     |
+| 5.2 | E2E: login, list, filter/search, open case, mark submitted, refund, 409 conflict, ledger, sign out                    | `npm run e2e -w @dispute-desk/web` (`e2e/flows.spec.ts`)                | ✅     |
+| 5.3 | axe (WCAG 2.1 A + AA + best practices) on every page and state (incl. error, waking) with zero violations             | `npm run e2e` (`e2e/a11y.spec.ts`)                                      | ✅     |
+| 5.4 | Keyboard-only flow; focus lands on the heading after navigation and on results after actions; mobile without overflow | `npm run e2e` (`e2e/keyboard.spec.ts`, `flows.spec.ts`, mobile project) | ✅     |
+| 5.5 | "Waking up the server" state shown while API is unreachable/slow                                                      | `npm run e2e` (`e2e/wake-up.spec.ts`)                                   | ✅     |
+| 5.6 | Session ending mid-visit sends the agent to sign in and back afterwards                                               | `npm run e2e` (`e2e/flows.spec.ts`)                                     | ✅     |
 
 ## Phase 6: containers, CI, deploy, seed ⏳
 
