@@ -1,5 +1,5 @@
 import { expect, test } from '@playwright/test';
-import { caseIdFor, signIn } from './helpers';
+import { caseIdFor, focused, signIn } from './helpers';
 
 test.describe('agent flows', () => {
   test('unauthenticated visitors are sent to sign in, and a wrong password is explained', async ({
@@ -57,6 +57,8 @@ test.describe('agent flows', () => {
     ).toBeVisible();
     await expect(page.getByText('Submitted', { exact: true })).toBeVisible();
     await expect(submit).toBeDisabled();
+    // The button used is now disabled; focus moved to the result, not to <body>.
+    expect(await focused(page)).toBe('P:Evidence marked as submitted.');
     const timeline = page.getByRole('region', { name: 'Timeline' });
     await expect(timeline.getByText('Status changed to Submitted')).toBeVisible();
     await expect(
@@ -74,6 +76,15 @@ test.describe('agent flows', () => {
     await page.getByLabel('Reason').fill('goodwill');
     await page.getByRole('button', { name: 'Issue refund' }).click();
     await expect(page.getByRole('alert')).toHaveText('At most $45.50 can still be refunded.');
+    // The error belongs to the amount field and focus is moved there.
+    await expect(page.getByLabel('Amount (USD)')).toBeFocused();
+    await expect(page.getByLabel('Amount (USD)')).toHaveAttribute('aria-invalid', 'true');
+    await expect(page.getByLabel('Reason')).not.toHaveAttribute('aria-invalid', 'true');
+
+    // A European decimal comma is refused, never read as a 10x/100x amount (review finding 5.1).
+    await page.getByLabel('Amount (USD)').fill('2,0');
+    await page.getByRole('button', { name: 'Issue refund' }).click();
+    await expect(page.getByRole('alert')).toContainText('using a dot for decimals');
 
     await page.getByLabel('Amount (USD)').fill('10.25');
     await page.getByRole('button', { name: 'Issue refund' }).click();
@@ -118,6 +129,57 @@ test.describe('agent flows', () => {
     for (const cur of ['USD', 'EUR', 'JPY']) {
       await expect(page.getByRole('table', { name: `Trial balance in ${cur}` })).toBeVisible();
     }
+  });
+
+  test('pagination walks every page once, and focus stays on the page indicator', async ({
+    page,
+  }) => {
+    await signIn(page);
+    await page.goto('/disputes?limit=5');
+    const rows = page.getByRole('table').getByRole('row');
+    const seen = new Set<string>();
+    const collect = async () => {
+      for (const link of await page.getByRole('link', { name: /^Case #\d+/ }).all()) {
+        seen.add((await link.textContent()) ?? '');
+      }
+    };
+    await expect(rows).toHaveCount(6); // header + 5
+    await collect();
+    const next = page.getByRole('button', { name: 'Next page' });
+    await next.click();
+    await expect(page.getByText('Page 2', { exact: true })).toBeFocused();
+    await collect();
+    await next.click();
+    await expect(page.getByText('Page 3', { exact: true })).toBeFocused(); // the last page: Next is now disabled...
+    await expect(next).toBeDisabled();
+    await collect();
+    expect(seen.size).toBe(12); // ...every seeded case seen exactly once across the pages
+    await page.getByRole('button', { name: 'Previous page' }).click();
+    await expect(page.getByText('Page 2', { exact: true })).toBeFocused();
+  });
+
+  test('when the session ends mid-visit, the next request sends the agent back to sign in', async ({
+    page,
+  }) => {
+    await signIn(page);
+    // End the session server-side (as an expiry or a sign-out in another tab would).
+    const session = await page.request.get('/api/auth/session');
+    const { csrfToken } = (await session.json()) as { csrfToken: string };
+    expect(
+      (
+        await page.request.post('/api/auth/logout', { headers: { 'x-csrf-token': csrfToken } })
+      ).status(),
+    ).toBe(204);
+    await page.getByRole('link', { name: 'Ledger' }).click();
+    await expect(page).toHaveURL(/\/login$/);
+    await expect(
+      page.getByRole('status').filter({ hasText: 'Your session has ended' }),
+    ).toBeVisible();
+    // Signing in again returns to where the agent was.
+    await page.getByLabel('Username').fill('admin');
+    await page.getByLabel('Password').fill('e2e-admin-password');
+    await page.getByRole('button', { name: 'Sign in' }).click();
+    await expect(page).toHaveURL(/\/ledger$/);
   });
 
   test('sign out ends the session', async ({ page }) => {

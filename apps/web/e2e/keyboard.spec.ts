@@ -23,8 +23,12 @@ test('keyboard only: skip link, sign in, open a case, act, with a visible focus 
   await page.keyboard.type(E2E.admin.password);
   await page.keyboard.press('Enter');
   await expect(page.getByRole('heading', { level: 1, name: 'Disputes' })).toBeVisible();
+  // After an in-app navigation, focus lands on the new page's heading (not <body>).
+  await expect(page.getByRole('heading', { level: 1, name: 'Disputes' })).toBeFocused();
 
-  // First Tab on a page reaches the skip link, which moves focus to <main>.
+  // On a fresh page load, the first Tab reaches the skip link, which moves focus to <main>.
+  await page.reload();
+  await expect(page.getByRole('heading', { level: 1, name: 'Disputes' })).toBeVisible();
   await page.keyboard.press('Tab');
   await expect(page.getByRole('link', { name: 'Skip to main content' })).toBeFocused();
   await page.keyboard.press('Enter');
@@ -40,6 +44,7 @@ test('keyboard only: skip link, sign in, open a case, act, with a visible focus 
   expect(await focusedOutline(page)).toMatch(/^solid 3px$/);
   await page.keyboard.press('Enter');
   await expect(page.getByRole('heading', { level: 1, name: /^Case #\d+$/ })).toBeVisible();
+  await expect(page.getByRole('heading', { level: 1, name: /^Case #\d+$/ })).toBeFocused();
 
   // Every focusable control is reachable and shows a focus ring.
   const note = page.getByLabel('Note');
@@ -54,5 +59,7 @@ test('keyboard only: skip link, sign in, open a case, act, with a visible focus 
   await expect(page.getByRole('button', { name: 'Add note' })).toBeFocused();
   await page.keyboard.press('Enter');
   await expect(page.getByRole('status').filter({ hasText: 'Note added.' })).toBeVisible();
+  // The add-note button is disabled once the box is empty again; focus moved to the result.
+  await expect(page.getByRole('status').filter({ hasText: 'Note added.' })).toBeFocused();
   await expect(page.getByText('Added with the keyboard only')).toBeVisible();
 });

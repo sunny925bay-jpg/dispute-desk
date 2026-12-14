@@ -10,10 +10,13 @@ export async function signIn(page: Page): Promise<void> {
   await expect(page.getByRole('heading', { level: 1, name: 'Disputes' })).toBeVisible();
 }
 
-/** Run axe with WCAG 2.0/2.1 A + AA rules and fail on ANY violation, with a readable report. */
+/**
+ * Run axe with WCAG 2.0/2.1 A + AA rules plus axe's best-practice rules (landmarks, heading
+ * order, one main, ...) and fail on ANY violation, with a readable report.
+ */
 export async function expectNoAxeViolations(page: Page, context: string): Promise<void> {
   const results = await new AxeBuilder({ page })
-    .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa'])
+    .withTags(['wcag2a', 'wcag2aa', 'wcag21a', 'wcag21aa', 'best-practice'])
     .analyze();
   const summary = results.violations.map(
     (v) =>
@@ -28,4 +31,13 @@ export async function caseIdFor(page: Page, key: string): Promise<number> {
   const id = body.items[0]?.id;
   if (id === undefined) throw new Error(`seeded case ${key} not found`);
   return id;
+}
+
+/** Name of the focused element, for focus-management assertions. */
+export async function focused(page: Page): Promise<string> {
+  return page.evaluate(() => {
+    const el = document.activeElement;
+    if (!el || el === document.body) return 'BODY';
+    return `${el.tagName}:${el.textContent.trim().slice(0, 60)}`;
+  });
 }
