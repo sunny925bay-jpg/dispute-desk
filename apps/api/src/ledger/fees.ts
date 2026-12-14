@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { assertCurrency } from '../money.js';
 
 /**
  * Where dispute fee amounts come from (ADR-002):
@@ -15,7 +16,7 @@ import { z } from 'zod';
 
 const FeeDefaultsSchema = z.record(
   z.string(),
-  z.object({
+  z.strictObject({
     received: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
     countered: z.number().int().nonnegative().max(Number.MAX_SAFE_INTEGER),
   }),
@@ -55,7 +56,11 @@ export interface StripeBalanceTransactionFees {
   fee_details?: { amount: number; currency: string; description?: string | null; type?: string }[];
 }
 
-export type FeeSource = 'stripe_payload' | 'configured_default';
+/**
+ * `not_charged`: no fee applies (e.g. Stripe reports `won` with no evidence ever submitted, so
+ * the dispute was never countered).
+ */
+export type FeeSource = 'stripe_payload' | 'configured_default' | 'not_charged';
 
 export interface ResolvedFee {
   cents: number;
@@ -80,11 +85,20 @@ function fallback(
   return { cents: d[kind], source: 'configured_default' };
 }
 
+const isCents = (n: number): boolean => Number.isSafeInteger(n) && n >= 0;
+
 function usableFee(bt: StripeBalanceTransactionFees, currency: string): number | null {
   // A balance transaction in another (settlement) currency cannot be posted against a dispute
   // in `currency` without FX, which this ledger does not model.
   if (bt.currency.toUpperCase() !== currency) return null;
-  return Number.isSafeInteger(bt.fee) && bt.fee >= 0 ? bt.fee : null;
+  // Prefer the itemized Stripe fee (excludes e.g. tax on the fee, which is not a dispute fee).
+  const stripeFees = (bt.fee_details ?? []).filter((d) => d.type === 'stripe_fee');
+  if (stripeFees.length > 0) {
+    if (stripeFees.some((d) => d.currency.toUpperCase() !== currency || !isCents(d.amount)))
+      return null;
+    return stripeFees.reduce((acc, d) => acc + d.amount, 0);
+  }
+  return isCents(bt.fee) ? bt.fee : null;
 }
 
 /**
@@ -96,6 +110,7 @@ export function resolveReceivedFee(
   currency: string,
   defaults: FeeDefaults,
 ): ResolvedFee {
+  assertCurrency(currency);
   const first = balanceTransactions?.[0];
   const fee = first ? usableFee(first, currency) : null;
   return fee === null
@@ -105,7 +120,7 @@ export function resolveReceivedFee(
 
 /**
  * Countered fee: taken from the payload only when a fee detail explicitly describes itself as a
- * counter/countered fee. Otherwise (including whenever an agent marks evidence submitted in this
+ * "countered fee" (and not a refund/reversal/return of one). Otherwise (including whenever an agent marks evidence submitted in this
  * app, which has no Stripe payload) the configured default is used.
  */
 export function resolveCounteredFee(
@@ -113,13 +128,14 @@ export function resolveCounteredFee(
   currency: string,
   defaults: FeeDefaults,
 ): ResolvedFee {
+  assertCurrency(currency);
   for (const bt of balanceTransactions ?? []) {
     for (const d of bt.fee_details ?? []) {
       if (
-        /counter/i.test(d.description ?? '') &&
+        /\bcountered fee\b/i.test(d.description ?? '') &&
+        !/refund|revers|return/i.test(d.description ?? '') &&
         d.currency.toUpperCase() === currency &&
-        Number.isSafeInteger(d.amount) &&
-        d.amount >= 0
+        isCents(d.amount)
       ) {
         return { cents: d.amount, source: 'stripe_payload' };
       }

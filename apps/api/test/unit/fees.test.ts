@@ -21,6 +21,7 @@ describe('parseFeeDefaults', () => {
     ['{"USD":{"received":1.5,"countered":1}}', /invalid/],
     ['{"USD":{"received":-1,"countered":1}}', /invalid/],
     ['{"USD":{"received":1}}', /invalid/],
+    ['{"USD":{"received":1,"countered":1,"recieved":1}}', /invalid/], // typo'd extra key
   ])('rejects %j', (json, msg) => {
     expect(() => parseFeeDefaults(json)).toThrow(msg);
   });
@@ -42,7 +43,7 @@ describe('resolveReceivedFee', () => {
   });
 
   it('accepts a zero fee from the payload', () => {
-    expect(resolveReceivedFee([bt({ fee: 0 })], 'USD', defaults)).toEqual({
+    expect(resolveReceivedFee([bt({ fee: 0, fee_details: [] })], 'USD', defaults)).toEqual({
       cents: 0,
       source: 'stripe_payload',
     });
@@ -52,13 +53,48 @@ describe('resolveReceivedFee', () => {
     ['no balance transactions', undefined],
     ['an empty list', []],
     ['a settlement-currency transaction', [bt({ currency: 'eur' })]],
-    ['a negative fee', [bt({ fee: -1 })]],
-    ['a fractional fee', [bt({ fee: 1.5 })]],
+    ['a negative total fee', [bt({ fee: -1, fee_details: [] })]],
+    ['a fractional total fee', [bt({ fee: 1.5, fee_details: [] })]],
+    [
+      'a negative itemized fee',
+      [bt({ fee_details: [{ amount: -1, currency: 'usd', type: 'stripe_fee' }] })],
+    ],
+    [
+      'an itemized fee in another currency',
+      [bt({ fee_details: [{ amount: 9, currency: 'eur', type: 'stripe_fee' }] })],
+    ],
   ])('falls back to the configured default for %s, and says so', (_label, txs) => {
     expect(resolveReceivedFee(txs, 'USD', defaults)).toEqual({
       cents: 1111,
       source: 'configured_default',
     });
+  });
+
+  it('counts only itemized Stripe fees, not tax on the fee', () => {
+    const tx = bt({
+      fee: 1650,
+      fee_details: [
+        { amount: 1500, currency: 'usd', description: 'Dispute fee', type: 'stripe_fee' },
+        { amount: 150, currency: 'usd', description: 'VAT', type: 'tax' },
+      ],
+    });
+    expect(resolveReceivedFee([tx], 'USD', defaults)).toEqual({
+      cents: 1500,
+      source: 'stripe_payload',
+    });
+  });
+
+  it('uses the total fee when there are no itemized details', () => {
+    const tx: StripeBalanceTransactionFees = { currency: 'usd', fee: 1500 };
+    expect(resolveReceivedFee([tx], 'USD', defaults)).toEqual({
+      cents: 1500,
+      source: 'stripe_payload',
+    });
+  });
+
+  it('rejects a currency that is not upper-case and supported, instead of misleading fallbacks', () => {
+    expect(() => resolveReceivedFee([bt()], 'usd', defaults)).toThrow(/ISO 4217/);
+    expect(() => resolveCounteredFee([bt()], 'ZZZ', defaults)).toThrow(/not supported/);
   });
 
   it('fails loudly when there is neither a payload fee nor a default', () => {
@@ -83,6 +119,20 @@ describe('resolveCounteredFee', () => {
 
   it('does not mistake the received fee for the countered fee', () => {
     expect(resolveCounteredFee([bt()], 'USD', defaults)).toEqual({
+      cents: 2222,
+      source: 'configured_default',
+    });
+  });
+
+  it('does not mistake a refund of the countered fee for the fee itself', () => {
+    const txs = [
+      bt({
+        fee_details: [
+          { amount: 1500, currency: 'usd', description: 'Dispute countered fee refund' },
+        ],
+      }),
+    ];
+    expect(resolveCounteredFee(txs, 'USD', defaults)).toEqual({
       cents: 2222,
       source: 'configured_default',
     });
