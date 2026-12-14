@@ -65,6 +65,7 @@ The schema raises custom SQLSTATEs so the API can map them precisely:
 | `DD004`  | Ledger inconsistent with the dispute's state                        |
 | `DD005`  | No actor set for an audited change                                  |
 | `23505`  | Duplicate (for example, a second write-off)                         |
+| `DD006`  | Refund not allowed (lost/expired) or exceeding the disputed amount  |
 | `23514`  | CHECK violation (zero amount, bad currency, amount beyond 2^53 - 1) |
 
 ## State machine
@@ -309,16 +310,96 @@ sequenceDiagram
 6. Walk the planned steps, posting each step's entry. Each fee entry's description records the
    fee's source.
 
+## REST API (phase 4)
+
+All under `/api` and all require a session. Every write also needs `X-CSRF-Token`. Request
+bodies and queries are validated with strict Zod schemas: unknown fields are rejected.
+
+| Method & path                                    | Purpose                                                                                |
+| ------------------------------------------------ | -------------------------------------------------------------------------------------- |
+| `POST /api/auth/login`                           | Username + password → httpOnly session cookie, and `csrfToken` in the body             |
+| `POST /api/auth/logout`                          | Ends the session server-side                                                           |
+| `GET /api/auth/session`                          | Current user and `csrfToken` (for page reloads)                                        |
+| `GET /api/disputes?status=a,b&q=&limit=&cursor=` | List, newest first, keyset pagination on `id`                                          |
+| `GET /api/disputes/:id`                          | Case + timeline + ledger entries with postings + refunded/refundable + allowed actions |
+| `POST /api/disputes/:id/notes`                   | Internal note (does not change the case, so no version check)                          |
+| `POST /api/disputes/:id/submit-evidence`         | `{expectedVersion}` → `evidence_due -> submitted` + countered fee                      |
+| `POST /api/disputes/:id/refunds`                 | `{expectedVersion, amountCents, note}` → partial refund (ADR-015)                      |
+| `GET /api/ledger/trial-balance`                  | Per account and currency, totals per currency, `balanced`                              |
+| `GET /api/admin/dead-letters`                    | Dead-lettered outbox rows with their errors                                            |
+| `GET /healthz`, `GET /readyz`                    | Liveness (no DB) and readiness (DB reachable, migrations applied, not draining)        |
+
+**Error shape** (everywhere, including 404 and 500):
+`{"error": {"code", "message", "requestId", "details?"}}`.
+
+| Status  | `code`                                                                                                                 | When                                         |
+| ------- | ---------------------------------------------------------------------------------------------------------------------- | -------------------------------------------- |
+| 400     | `validation_failed` (`details` lists the issues), `bad_request`                                                        | Bad query, body or params                    |
+| 401     | `unauthenticated`, `invalid_credentials`                                                                               | No/expired session; wrong login              |
+| 403     | `csrf_failed`                                                                                                          | Write without the right `X-CSRF-Token`       |
+| 404     | `not_found`                                                                                                            | Unknown case or route                        |
+| 409     | `version_conflict` (`details.currentVersion`), `conflict`                                                              | Stale `expectedVersion`; unique violation    |
+| 413/415 | `payload_too_large`, `unsupported_media_type`                                                                          |                                              |
+| 422     | `illegal_transition`, `refund_exceeds_remaining`, `refund_not_allowed`, `ledger_rule_violation`, `fee_default_missing` | Business rule refused                        |
+| 429     | `too_many_attempts`                                                                                                    | Login brute-force brake                      |
+| 500     | `internal`                                                                                                             | Anything unexpected; details only in the log |
+
+**Optimistic concurrency.** Every update to a case bumps `version`, enforced by a trigger.
+Actions take `expectedVersion`, lock the row, compare, and answer **409** with the current
+version on a mismatch, so two agents cannot silently overwrite each other. Notes do not change
+the case and need no version.
+
+**Auth (ADR-016).**
+
+- One or a few admin users, with argon2id password hashes. Created by
+  `npm run admin:create`, which is idempotent; a password change ends that user's sessions.
+- Sessions are server-side rows keyed by the **SHA-256 of a 256-bit random token**. The
+  raw token lives only in the `dd_session` cookie: `HttpOnly`, `SameSite=Lax`, `Path=/`,
+  `Secure` in production, 12 h lifetime.
+- CSRF uses a per-session synchronizer token. It is delivered only in JSON bodies and
+  compared in constant time on every write.
+- Login answers identically for "no such user" and "wrong password", and spends the same
+  argon2 time on both. An in-memory brake allows 10 failures per IP + username per
+  15 minutes.
+- Each sign-in creates a new session, so there is no session fixation.
+
+**Logging.** Pino JSON lines from Fastify. Each request carries `reqId`, which is the incoming
+`X-Request-Id` if it matches `[A-Za-z0-9._-]{1,128}` and a UUID otherwise, and is echoed back
+in the response header. Cookie, CSRF, authorization and Stripe signature headers are redacted.
+
+## Deadline sweeper (phase 4)
+
+`src/sweeper/sweeper.ts`: every `SWEEPER_INTERVAL_MS` (default 60 s), expire cases in `opened`
+or `evidence_due` whose `evidence_due_by` has passed. Each case gets its own short transaction:
+
+1. Claim the case with `FOR UPDATE SKIP LOCKED`.
+2. Run `transitionDispute(... 'expired')`, which posts the write-off.
+3. Commit.
+
+Properties:
+
+- **Safe with several sweepers.** Each case is claimed by exactly one of them, and none waits
+  on another.
+- **Restart-safe.** There is no state outside the database. A crash rolls back that one case,
+  and the next run picks it up.
+- **ADR-003 holds either way round.** A case that Stripe settles first is no longer open, so
+  the sweeper skips it. A late Stripe `lost` after expiry is a no-op.
+- **Stripe `under_review` versus the sweeper.** If Stripe says evidence was submitted and the
+  sweeper got there first, the event becomes a conflict for a human (ADR-010).
+
 ## Concurrency model
 
-| Race                                             | Defence                                                                                     | Test                                                       |
-| ------------------------------------------------ | ------------------------------------------------------------------------------------------- | ---------------------------------------------------------- |
-| Same webhook delivered many times at once        | `UNIQUE (stripe_event_id)` + `ON CONFLICT DO NOTHING`; outbox written only by the winner    | `webhook-concurrency.test.ts` (N = 100, real HTTP)         |
-| Many workers                                     | `FOR UPDATE SKIP LOCKED`: each row claimed by one worker; others skip it instead of waiting | `outbox-worker.test.ts` (4 workers, 60 rows)               |
-| Two events for the same new dispute, two workers | `pg_advisory_xact_lock(hashtextextended(stripe_dispute_id))`                                | `event-processing.test.ts`                                 |
-| Status change vs. ledger entry (raw SQL)         | Entry insert locks the dispute row (`FOR NO KEY UPDATE`)                                    | `dispute-ledger-attacks.test.ts`                           |
-| Two writers settling one dispute                 | `transitionDispute` locks the row; unique settlement index as backstop                      | `dispute-ledger-consistency.test.ts`                       |
-| Sweeper vs. late Stripe `lost`                   | `expired -> lost` illegal; mapping makes it a no-op; write-off unique                       | `event-processing.test.ts` (phase 4 adds the real sweeper) |
+| Race                                             | Defence                                                                                     | Test                                               |
+| ------------------------------------------------ | ------------------------------------------------------------------------------------------- | -------------------------------------------------- |
+| Same webhook delivered many times at once        | `UNIQUE (stripe_event_id)` + `ON CONFLICT DO NOTHING`; outbox written only by the winner    | `webhook-concurrency.test.ts` (N = 100, real HTTP) |
+| Many workers                                     | `FOR UPDATE SKIP LOCKED`: each row claimed by one worker; others skip it instead of waiting | `outbox-worker.test.ts` (4 workers, 60 rows)       |
+| Two events for the same new dispute, two workers | `pg_advisory_xact_lock(hashtextextended(stripe_dispute_id))`                                | `event-processing.test.ts`                         |
+| Status change vs. ledger entry (raw SQL)         | Entry insert locks the dispute row (`FOR NO KEY UPDATE`)                                    | `dispute-ledger-attacks.test.ts`                   |
+| Two writers settling one dispute                 | `transitionDispute` locks the row; unique settlement index as backstop                      | `dispute-ledger-consistency.test.ts`               |
+| Sweeper vs. late Stripe `lost`                   | `expired -> lost` illegal; mapping makes it a no-op; write-off unique                       | `sweeper.test.ts`, `event-processing.test.ts`      |
+| Two sweepers                                     | `FOR UPDATE SKIP LOCKED`, one case per transaction                                          | `sweeper.test.ts` (30 cases, 2 sweepers)           |
+| Two agents editing one case                      | `expectedVersion` checked under a row lock → 409                                            | `api-actions.test.ts`                              |
+| Two refunds that together exceed the amount      | Entry insert locks the dispute row; deferred cap check sees the committed first refund      | `refund-rules.test.ts`                             |
 
 ## Failure modes
 
@@ -387,4 +468,6 @@ Full reasoning is in [DECISIONS.md](./DECISIONS.md).
 | Deferred constraint triggers   | Balance and state/ledger consistency checked at COMMIT                                                      | ADR-006 |
 | Signed posting amounts         | One signed `bigint` column instead of debit/credit columns                                                  | ADR-007 |
 | Stripe conflicts, currencies   | Conflicts and unsupported statuses dead-letter for a human; explicit currency table                         | ADR-010 |
+| Partial refunds                | `partial_refund` entries; total ≤ disputed amount; refused after lost/expired                               | ADR-015 |
+| Admin auth                     | argon2id, hashed server-side sessions, httpOnly cookie, synchronizer CSRF token, same origin                | ADR-016 |
 | Phase 1 review hardening       | Four consistency holes closed; pre-release migrations edited in place                                       | ADR-008 |

@@ -57,19 +57,19 @@ npm run format:check && npm run lint && npm run typecheck && npm test && npm run
 | 3.7 | Locally simulated signed `charge.dispute.created` → case + balanced entries                | `npm run simulate:webhook -w @dispute-desk/api` (script) | ✅     |
 | 3.8 | Real `stripe trigger charge.dispute.created` → case + balanced entries                     | needs Stripe test keys                                   | 🔒     |
 
-## Phase 4: REST API, auth, concurrency, sweeper, ops ⏳
+## Phase 4: REST API, auth, concurrency, sweeper, ops ✅
 
 | #   | Criterion                                                                                    | Command / test                          | Status |
 | --- | -------------------------------------------------------------------------------------------- | --------------------------------------- | ------ |
-| 4.1 | List: status filter, search, cursor pagination (stable, no dupes/gaps), Zod-validated query  | `test/integration/api-disputes.test.ts` | ⏳     |
-| 4.2 | Detail: dispute + timeline + ledger entries + allowed actions                                | `test/integration/api-disputes.test.ts` | ⏳     |
-| 4.3 | Notes, mark submitted, partial refund; refund cap enforced in DB, incl. concurrent refunds   | `test/integration/api-actions.test.ts`  | ⏳     |
-| 4.4 | Stale `expectedVersion` → 409 with the consistent error shape                                | `test/integration/api-actions.test.ts`  | ⏳     |
-| 4.5 | Trial balance endpoint nets to zero per currency                                             | `test/integration/api-ledger.test.ts`   | ⏳     |
-| 4.6 | Auth: argon2 hash, httpOnly session cookie, CSRF required on mutations, 401 without session  | `test/integration/api-auth.test.ts`     | ⏳     |
-| 4.7 | Sweeper expires overdue cases; two concurrent sweepers + restart → each expired exactly once | `test/integration/sweeper.test.ts`      | ⏳     |
-| 4.8 | ADR-003 race at the event level: sweeper expiry then Stripe `lost` → one write-off           | `test/integration/sweeper.test.ts`      | ⏳     |
-| 4.9 | JSON logs with request id; /healthz, /readyz (DB down → 503); graceful shutdown              | `test/integration/api-ops.test.ts`      | ⏳     |
+| 4.1 | List: status filter, search, cursor pagination (stable, no dupes/gaps), Zod-validated query  | `test/integration/api-disputes.test.ts` | ✅     |
+| 4.2 | Detail: dispute + timeline + ledger entries + allowed actions                                | `test/integration/api-disputes.test.ts` | ✅     |
+| 4.3 | Notes, mark submitted, partial refund; refund cap enforced in DB, incl. concurrent refunds   | `test/integration/api-actions.test.ts`  | ✅     |
+| 4.4 | Stale `expectedVersion` → 409 with the consistent error shape                                | `test/integration/api-actions.test.ts`  | ✅     |
+| 4.5 | Trial balance endpoint nets to zero per currency                                             | `test/integration/api-ledger.test.ts`   | ✅     |
+| 4.6 | Auth: argon2 hash, httpOnly session cookie, CSRF required on mutations, 401 without session  | `test/integration/api-auth.test.ts`     | ✅     |
+| 4.7 | Sweeper expires overdue cases; two concurrent sweepers + restart → each expired exactly once | `test/integration/sweeper.test.ts`      | ✅     |
+| 4.8 | ADR-003 race at the event level: sweeper expiry then Stripe `lost` → one write-off           | `test/integration/sweeper.test.ts`      | ✅     |
+| 4.9 | JSON logs with request id; /healthz, /readyz (DB down → 503); graceful shutdown              | `test/integration/api-ops.test.ts`      | ✅     |
 
 ## Phase 5: frontend, accessibility, e2e ⏳
 

@@ -371,3 +371,69 @@ the spec asks before adding major dependencies, and the API never calls Stripe o
 
 Every fix has a test. The tests for findings 1, 2 and 4 were run against the old code and
 failed. No test was weakened.
+
+---
+
+## ADR-015: What a "partial refund" is in this system
+
+**Status:** accepted (phase 4). Decided autonomously; the spec says only "separate entry type,
+cannot exceed remaining refundable amount".
+
+**Context.** In Stripe, a disputed charge generally cannot be refunded (the payload's
+`is_charge_refundable` is false), and this service never calls Stripe outbound.
+
+**Decision.**
+
+- **What it records.** An agent records a refund made to the cardholder for part of the
+  disputed amount, for example a goodwill settlement. It is posted as its own entry kind,
+  `partial_refund`: Dr `customer_refunds` (expense), Cr `merchant_balance`. Held funds are not
+  touched; the dispute's outcome still settles them.
+- **Remaining refundable** = `amount_cents` − refunds so far. The database enforces that refunds
+  never exceed the disputed amount in total (deferred check, `DD006`). Concurrent refunds
+  serialize on the dispute row lock.
+- **Allowed statuses.** Refunds are allowed in `opened`, `evidence_due`, `submitted` and `won`.
+  They are refused in `lost` and `expired`, because the cardholder already has the money back
+  through the chargeback. The database enforces this at insert time.
+- **Concurrency.** A refund bumps the case `version`, because it changes what the agent sees.
+
+**Consequences and limitations.**
+
+- Refunds are a ledger record only. Nothing is sent to Stripe, and nothing reconciles them
+  with Stripe refunds.
+- A refund followed by a later `lost` is not prevented. In reality that would mean the
+  cardholder was paid twice; spotting it needs reconciliation, which is out of scope.
+
+---
+
+## ADR-016: Admin auth design
+
+**Status:** accepted (phase 4)
+
+**Decision.** argon2id password hashes. Server-side sessions are stored as SHA-256 of a
+256-bit token, referenced by an `HttpOnly; SameSite=Lax` cookie (`Secure` in production). CSRF
+uses a synchronizer token returned in JSON and required in `X-CSRF-Token` on every write.
+
+**Same origin.** The web app reaches the API through a same-origin path: the Vite dev proxy
+locally, a host rewrite in production. That way cookies stay `SameSite=Lax` and no CORS is
+needed. A cross-site deployment can set `COOKIE_SAMESITE=None`, which is only accepted together
+with `COOKIE_SECURE=true`.
+
+**Why not JWT.** A server-side session can be revoked instantly (logout, password change). A
+signed token cannot, without a denylist. One database lookup per request is negligible here.
+
+**Limitations.**
+
+- The login brute-force brake is in memory, so it applies per instance.
+- There is no MFA, password reset or role model: there is one class of user, admin.
+
+**Tests changed in phase 4.**
+
+- `env.test.ts`, `migrations.test.ts`: expected objects and lists extended for the new
+  settings and tables.
+- `test/support/model.ts`: the `Balances` type excludes the new refunds account, because the
+  model covers lifecycle entries only.
+- The event-processing replay test now uses fixed timestamps. The fixture derived them from the
+  current second, so a "replay" could be a genuinely newer event with a different deadline,
+  which made the test flaky. The assertion itself is unchanged.
+- The `api-disputes` garbage-cursor test now compares against the current first page instead
+  of a case that an earlier test in the same file had pushed down.
