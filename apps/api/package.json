@@ -15,7 +15,8 @@
     "simulate:webhook": "npm run build && node --env-file-if-exists=../../.env dist/scripts/simulate-webhook.js",
     "admin:create": "npm run build && node --env-file-if-exists=../../.env dist/scripts/create-admin.js",
     "seed": "npm run build && node --env-file-if-exists=../../.env dist/scripts/seed.js",
-    "e2e:server": "node dist/scripts/e2e-server.js"
+    "e2e:server": "node dist/scripts/e2e-server.js",
+    "coverage": "vitest run --coverage"
   },
   "dependencies": {
     "argon2": "^0.45.3",
@@ -26,6 +27,7 @@
   },
   "devDependencies": {
     "@types/pg": "^8.23.1",
+    "@vitest/coverage-v8": "^5.1.2",
     "fast-check": "^4.11.0",
     "vitest": "^5.1.2"
   }

@@ -12,12 +12,15 @@ concurrency:
 permissions:
   contents: read
 
+env:
+  # Integration tests clone a migrated template database per test file from this server.
+  DATABASE_URL: postgres://dispute:dispute@localhost:5432/dispute_desk
+
 jobs:
   verify:
-    name: Lint, typecheck, test
+    name: Lint, typecheck, unit + integration tests, build
     runs-on: ubuntu-latest
-    timeout-minutes: 15
-
+    timeout-minutes: 20
     services:
       postgres:
         image: postgres:16-alpine
@@ -32,11 +35,6 @@ jobs:
           --health-interval 2s
           --health-timeout 3s
           --health-retries 30
-
-    env:
-      # Integration tests clone a migrated template database per test file from this server.
-      DATABASE_URL: postgres://dispute:dispute@localhost:5432/dispute_desk
-
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
@@ -47,5 +45,83 @@ jobs:
       - run: npm run format:check
       - run: npm run lint
       - run: npm run typecheck
-      - run: npm test
+      - name: Unit + integration tests with coverage (api), unit tests (web)
+        run: npm run coverage -w @dispute-desk/api && npm test -w @dispute-desk/web
       - run: npm run build
+      - name: Upload coverage report
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: api-coverage
+          path: apps/api/coverage
+          retention-days: 14
+
+  e2e:
+    name: End-to-end (Playwright + axe)
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: dispute
+          POSTGRES_PASSWORD: dispute
+          POSTGRES_DB: dispute_desk
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U dispute -d dispute_desk"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 30
+    env:
+      E2E_DATABASE_URL: postgres://dispute:dispute@localhost:5432/dispute_desk_e2e
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: .nvmrc
+          cache: npm
+      - run: npm ci
+      - name: Cache Playwright browsers
+        uses: actions/cache@v6
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ runner.os }}-${{ hashFiles('package-lock.json') }}
+      - name: Install Chromium for the pinned Playwright version
+        run: npx playwright install --with-deps chromium
+        working-directory: apps/web
+      - run: npm run e2e -w @dispute-desk/web
+      - name: Upload Playwright report
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-report
+          path: apps/web/playwright-report
+          retention-days: 14
+
+  docker:
+    name: Build container images
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v7
+      - uses: docker/setup-buildx-action@v4
+      - name: Build api image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: apps/api/Dockerfile
+          push: false
+          tags: dispute-desk-api:ci
+          cache-from: type=gha,scope=api
+          cache-to: type=gha,mode=max,scope=api
+      - name: Build web image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          file: apps/web/Dockerfile
+          push: false
+          tags: dispute-desk-web:ci
+          cache-from: type=gha,scope=web
+          cache-to: type=gha,mode=max,scope=web

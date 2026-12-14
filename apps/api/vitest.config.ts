@@ -12,6 +12,14 @@ for (const [key, value] of Object.entries(rootEnv)) {
 export default defineConfig({
   test: {
     environment: 'node',
+    coverage: {
+      provider: 'v8',
+      include: ['src/**/*.ts'],
+      // Process entry points and CLI wrappers are exercised by e2e / manual runs, not unit tests.
+      exclude: ['src/main.ts', 'src/scripts/**'],
+      reporter: ['text-summary', 'text', 'html', 'json-summary'],
+      reportsDirectory: 'coverage',
+    },
     projects: [
       {
         extends: true,
