@@ -65,7 +65,9 @@ export function loadEnv(source: Record<string, string | undefined> = process.env
   try {
     fees = parseFeeDefaults(env.DISPUTE_FEE_DEFAULTS);
   } catch (err) {
-    throw new Error(`Invalid environment configuration:\n  - ${(err as Error).message}`);
+    throw new Error(`Invalid environment configuration:\n  - ${(err as Error).message}`, {
+      cause: err,
+    });
   }
   const cookieSecure = env.COOKIE_SECURE ?? env.NODE_ENV === 'production';
   if (env.COOKIE_SAMESITE === 'None' && !cookieSecure) {
