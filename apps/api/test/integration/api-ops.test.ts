@@ -62,6 +62,28 @@ describe('health, readiness, request ids, logging and errors', () => {
     }
   });
 
+  it('/readyz against a saturated pool times out WITHOUT leaking connections (review finding 4.1)', async () => {
+    const small = createPool(db.url, 1, () => undefined);
+    const probe = await buildApp({ pool: small, webhookSecret: TEST_SECRET });
+    try {
+      const held = await small.connect(); // saturate the pool
+      const during = await Promise.all([
+        probe.inject({ method: 'GET', url: '/readyz' }),
+        probe.inject({ method: 'GET', url: '/readyz' }),
+      ]);
+      expect(during.map((r) => r.statusCode)).toEqual([503, 503]);
+      held.release();
+      await new Promise((r) => setTimeout(r, 200)); // let the late connects arrive and be released
+      expect((await probe.inject({ method: 'GET', url: '/readyz' })).statusCode).toBe(200);
+      const { rows } = await small.query<{ one: number }>('SELECT 1 AS one'); // pool still usable
+      expect(rows[0]?.one).toBe(1);
+      expect(small.idleCount).toBe(1);
+    } finally {
+      await probe.close();
+      await small.end();
+    }
+  }, 20_000);
+
   it('generates a request id, honours a well-formed incoming one, and replaces a malformed one', async () => {
     const gen = await app.inject({ method: 'GET', url: '/healthz' });
     expect(gen.headers['x-request-id']).toMatch(/^[0-9a-f-]{36}$/);
@@ -150,8 +172,11 @@ describe('graceful shutdown of the real process', () => {
     execFileSync('npx', ['tsc', '-p', 'tsconfig.build.json'], { cwd: API_DIR, stdio: 'ignore' });
   }, 120_000);
 
-  it('on SIGTERM: readiness drops, in-flight work finishes, the pool closes, exit code 0', async () => {
+  it('on SIGTERM: readiness drops during the drain window, an in-flight request still completes, exit code 0', async () => {
     const port = 3900 + Math.floor(Math.random() * 90);
+    // Hold a lock so one API request will be genuinely in flight when SIGTERM arrives.
+    const { upsertAdmin } = await import('../../src/auth/sessions.js');
+    await upsertAdmin(db.pool, 'shutdown-admin', 'shutdown admin password');
     const child = spawn(process.execPath, ['dist/main.js'], {
       cwd: API_DIR,
       env: {
@@ -164,27 +189,45 @@ describe('graceful shutdown of the real process', () => {
         LOG_LEVEL: 'info',
         WORKER_POLL_MS: '60000', // the worker will be asleep in its poll wait: SIGTERM must wake it
         SWEEPER_INTERVAL_MS: '3600000',
+        SHUTDOWN_DRAIN_MS: '700',
       },
       stdio: ['ignore', 'pipe', 'pipe'],
     });
     let out = '';
     child.stdout.on('data', (d: Buffer) => (out += d.toString()));
     child.stderr.on('data', (d: Buffer) => (out += d.toString()));
+    const base = `http://127.0.0.1:${port}`;
+    const locker = await db.connect();
     try {
       for (let i = 0; i < 100 && !out.includes('Server listening'); i++)
         await new Promise((r) => setTimeout(r, 100));
-      expect(out).toContain('Server listening');
-      const ready = await fetch(`http://127.0.0.1:${port}/readyz`);
-      expect(ready.status).toBe(200);
+      expect((await fetch(`${base}/readyz`)).status).toBe(200);
+      const login = await fetch(`${base}/api/auth/login`, {
+        method: 'POST',
+        headers: { 'content-type': 'application/json' },
+        body: JSON.stringify({ username: 'shutdown-admin', password: 'shutdown admin password' }),
+      });
+      const cookie = (login.headers.get('set-cookie') ?? '').split(';')[0] ?? '';
+
+      await locker.query('BEGIN');
+      await locker.query('LOCK TABLE disputes IN ACCESS EXCLUSIVE MODE');
+      const inFlight = fetch(`${base}/api/disputes`, { headers: { cookie } }); // blocks on the lock
+      await new Promise((r) => setTimeout(r, 200));
 
       const started = Date.now();
       child.kill('SIGTERM');
+      await new Promise((r) => setTimeout(r, 150));
+      expect((await fetch(`${base}/readyz`)).status).toBe(503); // draining, still answering
+      await locker.query('COMMIT'); // let the in-flight request finish
+      expect((await inFlight).status).toBe(200);
+
       const [code] = (await once(child, 'exit')) as [number | null];
       expect(code).toBe(0);
       expect(Date.now() - started).toBeLessThan(10_000); // did not wait out the 60 s poll
       expect(out).toContain('"msg":"shutting down"');
       expect(out).toContain('"msg":"shutdown complete"');
     } finally {
+      await locker.query('ROLLBACK').catch(() => undefined);
       if (child.exitCode === null) child.kill('SIGKILL');
     }
   }, 60_000);
