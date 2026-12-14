@@ -28,7 +28,7 @@ describe('least-privilege app role (docs/sql/app-role.sql)', () => {
       'utf8',
     )
       .replaceAll('dispute_desk_app', role)
-      .replace(':app_password', `'${password}'`);
+      .replaceAll(":'app_password'", `'${password}'`);
     await db.pool.query(sql);
     const u = new URL(db.url);
     u.username = role;
@@ -85,6 +85,18 @@ describe('least-privilege app role (docs/sql/app-role.sql)', () => {
     } finally {
       await c.end();
     }
+  });
+
+  it('cannot write to the migration bookkeeping table (read-only for /readyz)', async () => {
+    const { rows } = await appPool.query<{ n: number }>(
+      'SELECT count(*)::bigint AS n FROM pgmigrations',
+    );
+    expect(rows[0]?.n).toBe(5);
+    await expectPgError(
+      appPool.query("INSERT INTO pgmigrations (name, run_on) VALUES ('x', now())"),
+      '42501',
+    );
+    await expectPgError(appPool.query('DELETE FROM pgmigrations'), '42501');
   });
 
   it('still cannot rewrite history: immutability holds for the app role too', async () => {
