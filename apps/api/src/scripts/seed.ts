@@ -209,7 +209,11 @@ export async function seedDemo(o: SeedOptions): Promise<{ cases: number; eventsS
         headers: { cookie, 'x-csrf-token': csrfToken, 'content-type': 'application/json' },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }),
       });
-      return { status: res.status, json: await res.json() };
+      const json: unknown = await res.json();
+      if (res.status >= 300) {
+        throw new Error(`${method} ${path} -> ${String(res.status)} ${JSON.stringify(json)}`);
+      }
+      return { status: res.status, json };
     };
 
     // Wait for the worker to apply every case (each reaches its final state).
