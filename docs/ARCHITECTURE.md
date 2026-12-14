@@ -363,6 +363,12 @@ the case and need no version.
   15 minutes.
 - Each sign-in creates a new session, so there is no session fixation.
 
+**Refunds in the timeline.** Each refund also writes a `refund_issued` audit event, with the
+actor forced from the transaction, like notes.
+
+**Consistent reads.** Case detail is read inside one `REPEATABLE READ READ ONLY` transaction, so
+its version, timeline and ledger always come from the same moment.
+
 **Logging.** Pino JSON lines from Fastify. Each request carries `reqId`, which is the incoming
 `X-Request-Id` if it matches `[A-Za-z0-9._-]{1,128}` and a UUID otherwise, and is echoed back
 in the response header. Cookie, CSRF, authorization and Stripe signature headers are redacted.
@@ -380,6 +386,8 @@ Properties:
 
 - **Safe with several sweepers.** Each case is claimed by exactly one of them, and none waits
   on another.
+- **Backlogs.** It keeps sweeping while batches come back full, so a backlog after downtime is
+  cleared in one run. It also purges expired admin sessions.
 - **Restart-safe.** There is no state outside the database. A crash rolls back that one case,
   and the next run picks it up.
 - **ADR-003 holds either way round.** A case that Stripe settles first is no longer open, so
@@ -403,20 +411,22 @@ Properties:
 
 ## Failure modes
 
-| Failure                                                            | What happens                                                                                                                                                                        |
-| ------------------------------------------------------------------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| Bad/missing signature, stale timestamp                             | 400, nothing stored; Stripe retries (and keeps failing) until the secret is fixed                                                                                                   |
-| DB error during intake                                             | 500; the transaction rolls back, so neither the event nor its outbox row is kept; Stripe retries later, and the retry is _not_ treated as a duplicate (tested)                      |
-| Worker crashes mid-row                                             | The transaction dies with the connection; the row lock is released; another worker processes it (tested with `pg_terminate_backend`)                                                |
-| Handler throws / deferred ledger check fails                       | Rolled back to the savepoint; attempt recorded with error and backoff (tested)                                                                                                      |
-| Malformed payload, unsupported currency, Stripe conflict           | Dead-lettered on the first attempt with the reason; the case is untouched (tested)                                                                                                  |
-| Missing fee default for a currency                                 | Retried with backoff (an operator can add the default), dead-lettered after max attempts (tested)                                                                                   |
-| Marking processed or `COMMIT` fails after a successful handler     | Whole transaction rolled back; the attempt and the real error are recorded in a fresh transaction with backoff, so the row cannot block the queue (tested; review finding, ADR-014) |
-| A job waits on a lock (e.g. a stuck session holding a dispute row) | `lock_timeout` 5 s and `statement_timeout` 30 s per job turn it into a normal failed attempt (tested)                                                                               |
-| An older Stripe event is processed after a newer one               | It can never move the deadline back: only an event at least as new as every applied event for that dispute may change `evidence_due_by` (tested)                                    |
-| Signed payload contains U+0000 (jsonb cannot store it)             | Replaced with U+FFFD before storing instead of failing with 500 forever (tested)                                                                                                    |
-| Idle DB connection dies (restart/failover)                         | The pool logs it and drops the connection; the process does not crash (tested in unit)                                                                                              |
-| `SIGTERM`                                                          | Stop accepting HTTP, let the worker finish its current row, close the pool, exit 0 (phase 4 adds a test)                                                                            |
+| Failure                                                            | What happens                                                                                                                                                                                                                                                    |
+| ------------------------------------------------------------------ | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Bad/missing signature, stale timestamp                             | 400, nothing stored; Stripe retries (and keeps failing) until the secret is fixed                                                                                                                                                                               |
+| DB error during intake                                             | 500; the transaction rolls back, so neither the event nor its outbox row is kept; Stripe retries later, and the retry is _not_ treated as a duplicate (tested)                                                                                                  |
+| Worker crashes mid-row                                             | The transaction dies with the connection; the row lock is released; another worker processes it (tested with `pg_terminate_backend`)                                                                                                                            |
+| Handler throws / deferred ledger check fails                       | Rolled back to the savepoint; attempt recorded with error and backoff (tested)                                                                                                                                                                                  |
+| Malformed payload, unsupported currency, Stripe conflict           | Dead-lettered on the first attempt with the reason; the case is untouched (tested)                                                                                                                                                                              |
+| Missing fee default for a currency                                 | Retried with backoff (an operator can add the default), dead-lettered after max attempts (tested)                                                                                                                                                               |
+| Marking processed or `COMMIT` fails after a successful handler     | Whole transaction rolled back; the attempt and the real error are recorded in a fresh transaction with backoff, so the row cannot block the queue (tested; review finding, ADR-014)                                                                             |
+| A job waits on a lock (e.g. a stuck session holding a dispute row) | `lock_timeout` 5 s and `statement_timeout` 30 s per job turn it into a normal failed attempt (tested)                                                                                                                                                           |
+| An older Stripe event is processed after a newer one               | It can never move the deadline back: only an event at least as new as every applied event for that dispute may change `evidence_due_by` (tested)                                                                                                                |
+| Signed payload contains U+0000 (jsonb cannot store it)             | Replaced with U+FFFD before storing instead of failing with 500 forever (tested)                                                                                                                                                                                |
+| Idle DB connection dies (restart/failover)                         | The pool logs it and drops the connection; the process does not crash (tested in unit)                                                                                                                                                                          |
+| `SIGTERM`                                                          | `/readyz` → 503; keep serving for `SHUTDOWN_DRAIN_MS` so the load balancer drains; close the listener and wait for in-flight requests; background loops finish their current item; close the pool; exit 0 (tested with a request held in flight across SIGTERM) |
+| Readiness probe while the pool is saturated                        | Connect with a 2 s deadline that never leaks: a late connection is released as soon as it arrives (tested; review finding, ADR-017)                                                                                                                             |
+| Login brute force, including concurrent bursts                     | Attempts are reserved before the argon2 check (10 per IP + username per 15 min, per instance); with `TRUST_PROXY_HOPS` set, the key is the real client IP (tested)                                                                                              |
 
 ### Runbook: dead letters
 

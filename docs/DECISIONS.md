@@ -437,3 +437,49 @@ signed token cannot, without a denylist. One database lookup per request is negl
   which made the test flaky. The assertion itself is unchanged.
 - The `api-disputes` garbage-cursor test now compares against the current first page instead
   of a case that an earlier test in the same file had pushed down.
+
+---
+
+## ADR-017: Phase 4 review fixes
+
+**Status:** accepted (phase 4, after independent review)
+
+**Findings and fixes.**
+
+1. **Critical: `/readyz` leaked pool connections.** When `pool.connect()` lost a race against
+   the 2 s timeout, the client it later obtained was never released. A few probes against a
+   saturated pool drained it for good while `/healthz` stayed green. Now the late connection
+   is released when it arrives and the timer is cleared. Tested with a saturated one-connection
+   pool.
+2. **The login brake could be bypassed by a concurrent burst,** because every request passed
+   the check before any failure was recorded. Attempts are now reserved before the argon2
+   check. Tested with 30 concurrent guesses: at most 10 get through. Stale keys are pruned.
+3. **PLAN 4.5 cited a test file that did not exist.** `api-ledger.test.ts` now covers trial
+   balance totals across three currencies, `balanced`, the dead-letter list, and 401s.
+4. **U+0000 in notes, refund reasons or search gave a 500.** These are now 400
+   `validation_failed`.
+5. **Shutdown could not drain through readiness.** `SHUTDOWN_DRAIN_MS` keeps the server
+   answering, with `/readyz` = 503, before the listener closes. The test now holds a real
+   request in flight across `SIGTERM` and checks that it completes.
+6. **A corrupted cursor silently restarted from page 1.** It is now a 400 `invalid_cursor`.
+   This deliberately changes the earlier test, which asserted the restart; see "Tests changed".
+7. **Expired sessions were never purged.** The sweeper loop now purges them.
+8. **Behind a proxy, `req.ip` is the proxy.** `TRUST_PROXY_HOPS` trusts exactly N hops, so the
+   brake keys on real client IPs.
+   - Tradeoff: with hops = 0 behind a proxy, the key is effectively the username alone, so
+     anyone can lock the admin out for 15 minutes.
+   - Set `TRUST_PROXY_HOPS=1` on Render.
+9. **The sweeper expired at most 100 cases per interval.** It now loops while batches are full.
+10. **Nits.**
+    - Ids must be plain decimals (`1e0`, `0x1` and `01` are rejected).
+    - Case detail is read from one snapshot.
+    - Refunds now appear in the timeline as `refund_issued`.
+    - Fixed an ADR reference.
+
+**Tests changed.**
+
+- "a garbage cursor starts from the beginning" became "a corrupted cursor is a 400", because
+  the behaviour changed deliberately (finding 6).
+- The shutdown test was strengthened (finding 5).
+
+Nothing was weakened. The tests for findings 1 and 2 were run against the old code and failed.
