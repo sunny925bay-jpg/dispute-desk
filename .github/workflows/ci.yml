@@ -17,6 +17,26 @@ jobs:
     name: Lint, typecheck, test
     runs-on: ubuntu-latest
     timeout-minutes: 15
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_USER: dispute
+          POSTGRES_PASSWORD: dispute
+          POSTGRES_DB: dispute_desk
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U dispute -d dispute_desk"
+          --health-interval 2s
+          --health-timeout 3s
+          --health-retries 30
+
+    env:
+      # Integration tests clone a migrated template database per test file from this server.
+      DATABASE_URL: postgres://dispute:dispute@localhost:5432/dispute_desk
+
     steps:
       - uses: actions/checkout@v7
       - uses: actions/setup-node@v7
