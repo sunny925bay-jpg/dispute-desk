@@ -34,7 +34,7 @@ flowchart LR
 ```
 
 More detail: [ARCHITECTURE.md](docs/ARCHITECTURE.md) (data model, state machine, ledger,
-outbox, concurrency, failure modes) and [DECISIONS.md](docs/DECISIONS.md) (21 short ADRs).
+outbox, concurrency, failure modes) and [DECISIONS.md](docs/DECISIONS.md) (22 short ADRs).
 
 ## Quickstart (3 commands)
 
@@ -51,6 +51,9 @@ npm ci
 ```bash
 npm run demo
 ```
+
+Measured from a fresh clone with a warm npm cache: about 16 s to a working app (raw output in
+[BENCHMARKS.md](docs/BENCHMARKS.md#recorded-runs-quickstart-and-graceful-stop)).
 
 Then open <http://localhost:5173> and sign in as `admin` with the `ADMIN_PASSWORD` from `.env`.
 `npm run demo` creates `.env` from `.env.example` if needed, starts Postgres with docker

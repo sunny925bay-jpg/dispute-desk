@@ -29,7 +29,7 @@
 | Replay of one signed event × 1000 over 50 connections, 3 runs | 1 accepted, **999 rejected as duplicates** every run; 1 event, 1 outbox row, 1 dispute, 1 journal entry; trial balance 0 |
 | Same webhook × 100 in parallel (test)                         | 1 accepted, 99 duplicates, 1 dispute, 1 entry set                                                                        |
 | 4 workers × 60 outbox rows (test)                             | each row handled exactly once                                                                                            |
-| Coverage                                                      | 94.61% statements, 85.34% branches, 94.44% functions, 96.65% lines (739 tests)                                           |
+| Coverage                                                      | 94.61% statements, 85.34% branches, 94.44% functions, 96.65% lines (742 tests, 33 files)                                 |
 
 ## Verifying the quickstart for real
 
@@ -46,8 +46,12 @@ That surfaced two problems that unit tests could not have found.
    connection was cut off. Fixed twice over: the README uses `--wait`, and `npm run demo`
    itself waits until two queries in a row succeed.
 
-After the fixes, the five commands from a fresh clone gave a working app in 19 s. That was with
-a warm npm cache in this container; a first-time clone downloads dependencies and takes longer.
+After the fixes, the quickstart was cut to three commands (`git clone`, `npm ci`, `npm run demo`;
+`demo` now creates `.env` and starts Postgres itself). From a fresh clone with the Docker volume
+removed, they gave a working app in about 16 s: clone 39 ms, `npm ci` 3.5 s, `npm run demo`
+12.6 s until the web app answered. That was with a warm npm cache in this container; a
+first-time clone downloads dependencies and takes longer. Raw output: `docs/BENCHMARKS.md`,
+"Recorded runs".
 
 Looking at the screenshots found two more UI bugs, both fixed:
 
@@ -61,6 +65,17 @@ shell try to execute the Markdown backticks in a document template. Nothing dest
 and I checked for stray processes, files and databases before continuing. The generator now
 lives in a file.
 
+## The final audit
+
+An independent auditor then checked the whole repository against SPEC.md, CLAUDE.md and
+PLAN.md. Its findings and the fixes are in ADR-022. The most instructive one: a fix that ADR-021
+claimed (the seed script failing loudly) had never been applied, because a scripted edit
+silently failed to match after Prettier rewrapped the file. A new test,
+`seed-failures.test.ts`, now proves the behaviour, and every scripted edit since asserts that it
+matched. Other fixes: the quickstart went from five commands to three, web coverage is measured
+and enforced, manual observations are labelled as such, and the quickstart and `docker stop`
+timings are recorded with raw output.
+
 ## How to run it
 
 ```bash
@@ -68,6 +83,7 @@ docker compose up -d --wait postgres
 npm run bench:intake -w @dispute-desk/api
 npm run bench:replay -w @dispute-desk/api
 npm run coverage -w @dispute-desk/api
+npm run coverage -w @dispute-desk/web
 npm run audit
 ```
 
